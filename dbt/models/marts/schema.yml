@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: mart_daily_inventory_movement
+    description: Daily net inventory movement per warehouse, built from the validated event log.
+    columns:
+      - name: warehouse_id
+        data_tests:
+          - not_null
+      - name: event_day
+        data_tests:
+          - not_null
+
+  - name: mart_anomaly_summary
+    description: Daily count of rule-based anomalies per type and warehouse.
+    columns:
+      - name: anomaly_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["volume_spike", "unfulfilled_order"]

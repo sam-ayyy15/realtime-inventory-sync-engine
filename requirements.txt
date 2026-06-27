@@ -1,0 +1,30 @@
+# Phase 1: ingestion.
+# kafka-python is unmaintained and breaks on Python 3.12 (vendored six
+# import bug); kafka-python-ng is the maintained fork, same `kafka` import.
+kafka-python-ng==2.2.3
+python-dotenv==1.0.1
+Faker==24.4.0
+psycopg2-binary==2.9.9
+redis==5.0.3
+
+# Phase 2: validation & dedup.
+fastavro==1.9.4
+great-expectations==1.18.1
+PyYAML==6.0.1
+pytest==8.1.1
+fakeredis==2.23.0
+
+# Phase 5: quality & monitoring.
+prometheus-client==0.20.0
+# Pin dbt-core explicitly: dbt-postgres alone lets pip resolve dbt-core to
+# whatever is newest, which at time of writing is a 2.0 alpha.
+dbt-core==1.8.7
+dbt-postgres==1.8.2
+
+# Phase 6: serving layer.
+fastapi==0.111.0
+uvicorn[standard]==0.30.1
+prometheus-fastapi-instrumentator==7.0.0
+
+# Dev tooling.
+ruff==0.4.4

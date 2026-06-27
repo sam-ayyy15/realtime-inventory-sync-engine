@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: stg_inventory_events
+    description: Cleaned view over inventory_events, one row per validated delta event.
+    columns:
+      - name: event_id
+        data_tests:
+          - not_null
+          - unique
+      - name: idempotency_key
+        data_tests:
+          - not_null
+          - unique
+      - name: warehouse_id
+        data_tests:
+          - not_null
+      - name: event_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["restock", "sale", "adjustment", "return"]

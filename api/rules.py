@@ -1,0 +1,85 @@
+"""Rule-based stockout/reorder math - no ML models, per the project guidelines ("this is
+a Data Engineering project, not Data Science"). Everything here is a
+textbook (s, S) inventory-policy formula: a trailing-window average
+consumption rate, linearly extrapolated to "days until empty," and a
+classic reorder-point calculation (lead-time demand + safety stock).
+"""
+
+from __future__ import annotations
+
+CRITICAL_DAYS_THRESHOLD = 3
+WARNING_DAYS_THRESHOLD = 7
+
+DEFAULT_LEAD_TIME_DAYS = 7
+DEFAULT_SAFETY_STOCK_DAYS = 3
+
+
+def avg_daily_consumption(total_sold_quantity: float, lookback_days: int) -> float:
+    """Average units sold per day over the trailing window.
+
+    A simple trailing average, not a forecast model: easy to explain and
+    good enough to drive a reorder threshold for a portfolio-scale system.
+    """
+    if lookback_days <= 0:
+        return 0.0
+    return max(total_sold_quantity, 0.0) / lookback_days
+
+
+def days_until_stockout(quantity_on_hand: int, daily_consumption: float) -> float | None:
+    """Linear extrapolation of current stock against the consumption rate.
+
+    Returns None when there's no measurable consumption - "not at risk,"
+    not "infinite days," since a flat depletion rate of zero says nothing
+    about the future.
+    """
+    if daily_consumption <= 0:
+        return None
+    return max(quantity_on_hand, 0) / daily_consumption
+
+
+def stockout_risk_level(days_remaining: float | None) -> str:
+    if days_remaining is None:
+        return "not_at_risk"
+    if days_remaining < CRITICAL_DAYS_THRESHOLD:
+        return "critical"
+    if days_remaining < WARNING_DAYS_THRESHOLD:
+        return "warning"
+    return "ok"
+
+
+def reorder_point(
+    daily_consumption: float,
+    lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
+    safety_stock_days: int = DEFAULT_SAFETY_STOCK_DAYS,
+) -> float:
+    """Classic ROP = lead-time demand + safety stock."""
+    return daily_consumption * (lead_time_days + safety_stock_days)
+
+
+def needs_reorder(
+    quantity_on_hand: int,
+    daily_consumption: float,
+    lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
+    safety_stock_days: int = DEFAULT_SAFETY_STOCK_DAYS,
+) -> bool:
+    if daily_consumption <= 0:
+        return False
+    return quantity_on_hand <= reorder_point(daily_consumption, lead_time_days, safety_stock_days)
+
+
+def recommended_reorder_quantity(
+    quantity_on_hand: int,
+    daily_consumption: float,
+    lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
+    safety_stock_days: int = DEFAULT_SAFETY_STOCK_DAYS,
+) -> int:
+    """Units to order to bring stock back up to the reorder point.
+
+    Brings stock up to exactly the reorder point rather than some larger
+    target level: a minimal, easily-justified policy ("order enough to
+    cover lead time + safety stock") rather than an arbitrary buffer.
+    """
+    if daily_consumption <= 0:
+        return 0
+    target = reorder_point(daily_consumption, lead_time_days, safety_stock_days)
+    return max(0, round(target - quantity_on_hand))

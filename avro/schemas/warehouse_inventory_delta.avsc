@@ -1,0 +1,15 @@
+{
+  "type": "record",
+  "name": "WarehouseInventoryDelta",
+  "namespace": "com.inventorysync.warehouse",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "idempotency_key", "type": "string"},
+    {"name": "warehouse_id", "type": "string"},
+    {"name": "product_id", "type": "string"},
+    {"name": "delta_quantity", "type": "int"},
+    {"name": "event_type", "type": "string"},
+    {"name": "event_timestamp", "type": "string"},
+    {"name": "source_system", "type": ["null", "string"], "default": null}
+  ]
+}

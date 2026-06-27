@@ -1,0 +1,63 @@
+groups:
+  - name: inventory_pipeline
+    rules:
+      - alert: ValidatorPipelineStalled
+        expr: rate(validator_events_processed_total[10m]) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Validator has processed 0 events in the last 10 minutes"
+          description: "No events flowed through warehouse.inventory.delta - check producers and Redpanda."
+
+      - alert: HighDeadLetterRate
+        expr: |
+          (
+            sum(rate(validator_events_dlq_total[10m]))
+            /
+            clamp_min(sum(rate(validator_events_processed_total[10m])), 1)
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 10% of events are landing in the DLQ"
+          description: "Sustained validation failure rate above 10% over 10m - check upstream producers for a schema or data-quality regression."
+
+      - alert: BatchCompletenessBelowGate
+        expr: validator_batch_completeness_ratio < 0.95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Validation batch completeness below the 95% quality gate"
+          description: "Matches the min_completeness_ratio rule in validation/validation_rules.yml - data reaching the gate is mostly failing checks."
+
+  - name: storage_and_freshness
+    rules:
+      - alert: PipelineFreshnessStale
+        expr: pipeline_freshness_seconds > 120
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No new inventory_events row in over 2 minutes"
+          description: "Matches the project's serving-layer freshness gate (freshness < 2min) - the hot tier is not receiving fresh data."
+
+      - alert: PostgresConnectionsNearLimit
+        expr: sum(pg_stat_activity_count) > 40
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Postgres connection count approaching max_connections=50"
+          description: "Check for connection leaks in the Spark job's foreachBatch or the validator/producers."
+
+      - alert: AnomalyRateSpike
+        expr: inventory_anomalies_recent_last_10min_count > 20
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20 inventory anomalies detected in the last 10 minutes"
+          description: "Rule-based anomaly detection (spark/anomaly_detection.py) is flagging an unusual volume - check for a warehouse sync issue or a genuine demand spike."

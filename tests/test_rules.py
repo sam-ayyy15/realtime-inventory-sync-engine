@@ -1,0 +1,65 @@
+from api import rules
+
+
+def test_avg_daily_consumption_basic():
+    assert rules.avg_daily_consumption(70.0, 7) == 10.0
+
+
+def test_avg_daily_consumption_zero_lookback():
+    assert rules.avg_daily_consumption(70.0, 0) == 0.0
+
+
+def test_avg_daily_consumption_negative_sold_clamped_to_zero():
+    assert rules.avg_daily_consumption(-5.0, 7) == 0.0
+
+
+def test_days_until_stockout_normal():
+    assert rules.days_until_stockout(100, 10.0) == 10.0
+
+
+def test_days_until_stockout_no_consumption_is_not_at_risk():
+    assert rules.days_until_stockout(100, 0.0) is None
+
+
+def test_days_until_stockout_negative_quantity_clamped():
+    assert rules.days_until_stockout(-5, 10.0) == 0.0
+
+
+def test_stockout_risk_level_thresholds():
+    assert rules.stockout_risk_level(None) == "not_at_risk"
+    assert rules.stockout_risk_level(1.0) == "critical"
+    assert rules.stockout_risk_level(5.0) == "warning"
+    assert rules.stockout_risk_level(30.0) == "ok"
+
+
+def test_reorder_point_formula():
+    assert rules.reorder_point(daily_consumption=10.0, lead_time_days=7, safety_stock_days=3) == 100.0
+
+
+def test_needs_reorder_true_when_at_or_below_reorder_point():
+    assert rules.needs_reorder(quantity_on_hand=100, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3)
+    assert rules.needs_reorder(quantity_on_hand=50, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3)
+
+
+def test_needs_reorder_false_when_well_stocked():
+    assert not rules.needs_reorder(
+        quantity_on_hand=500, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3
+    )
+
+
+def test_needs_reorder_false_when_no_consumption():
+    assert not rules.needs_reorder(quantity_on_hand=0, daily_consumption=0.0)
+
+
+def test_recommended_reorder_quantity_brings_stock_to_reorder_point():
+    qty = rules.recommended_reorder_quantity(
+        quantity_on_hand=20, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3
+    )
+    assert qty == 80  # reorder_point(100) - 20
+
+
+def test_recommended_reorder_quantity_never_negative():
+    qty = rules.recommended_reorder_quantity(
+        quantity_on_hand=500, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3
+    )
+    assert qty == 0

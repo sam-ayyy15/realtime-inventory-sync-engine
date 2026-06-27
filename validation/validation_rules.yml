@@ -1,0 +1,36 @@
+# Business rules checked by Great Expectations before an event is allowed
+# past the validation layer. Schema shape (required fields, types) is
+# checked separately against the Avro schema in the registry.
+
+required_fields:
+  - event_id
+  - idempotency_key
+  - warehouse_id
+  - product_id
+  - delta_quantity
+  - event_type
+  - event_timestamp
+
+allowed_event_types:
+  - restock
+  - sale
+  - adjustment
+  - return
+
+delta_quantity:
+  min: -1000
+  max: 1000
+  nonzero: true
+
+# Spark's watermark advances off the max event_ts it has ever seen, with
+# no per-key isolation: a single clock-skewed event arriving this far in
+# the future silently poisons window-based anomaly detection (and the
+# fulfillment join) for every warehouse/product until real time catches
+# up to the bogus watermark. Rejecting implausible future timestamps here,
+# before they ever reach Spark, is cheaper than teaching every downstream
+# streaming query to defend against it.
+max_future_skew_minutes: 5
+
+# Completeness gate from the project guidelines: fraction of non-null required fields
+# across a validation batch must clear this bar.
+min_completeness_ratio: 0.95

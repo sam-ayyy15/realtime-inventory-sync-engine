@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: inventory
+    description: Hot-tier tables written by the validator and the Spark Structured Streaming job.
+    schema: public
+    tables:
+      - name: inventory_events
+        description: Append-only log of validated, deduped inventory delta events.
+      - name: inventory_current
+        description: Running current stock per warehouse/product.
+      - name: inventory_window_aggregates
+        description: 5-minute tumbling-window aggregates computed by spark/inventory_pipeline.py.
+      - name: inventory_anomalies
+        description: Rule-based anomalies from spark/anomaly_detection.py (volume spikes, unfulfilled orders).

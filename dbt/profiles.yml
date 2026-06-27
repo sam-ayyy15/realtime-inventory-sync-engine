@@ -1,0 +1,14 @@
+# Never hardcode credentials - read everything from env vars (same vars
+# the rest of the pipeline uses), per the project guidelines.
+inventory_sync_pipeline:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
+      user: "{{ env_var('POSTGRES_USER', 'postgres') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', 'postgres') }}"
+      dbname: "{{ env_var('POSTGRES_DB', 'inventory') }}"
+      schema: analytics
+      threads: 2
