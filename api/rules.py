@@ -67,6 +67,19 @@ def needs_reorder(
     return quantity_on_hand <= reorder_point(daily_consumption, lead_time_days, safety_stock_days)
 
 
+def reorder_priority(days_remaining: float | None, quantity_on_hand: int) -> tuple[float, int]:
+    """Sort key for ranking reorder urgency, most urgent first.
+
+    days_until_stockout alone isn't enough: it floors quantity_on_hand at 0
+    before dividing, so every already-oversold product ties at exactly 0.0
+    regardless of how oversold it is (a -2 and a -640 product score the
+    same). Breaking that tie by quantity_on_hand ascending puts the deepest
+    deficits first instead of leaving "top N" to whatever order the DB
+    query happened to return them in.
+    """
+    return (days_remaining if days_remaining is not None else float("inf"), quantity_on_hand)
+
+
 def recommended_reorder_quantity(
     quantity_on_hand: int,
     daily_consumption: float,

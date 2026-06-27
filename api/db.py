@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from contextlib import contextmanager
 
 import psycopg2.extras
@@ -21,7 +22,7 @@ def init_pool() -> None:
     # concurrent requests against maxconn=10 produced 27 actual Postgres
     # connections). ThreadedConnectionPool adds the lock SimpleConnectionPool
     # is missing.
-    _pool = ThreadedConnectionPool(
+    kwargs = dict(
         minconn=1,
         maxconn=10,
         host=os.environ.get("POSTGRES_HOST", "localhost"),
@@ -30,6 +31,21 @@ def init_pool() -> None:
         user=os.environ.get("POSTGRES_USER", "postgres"),
         password=os.environ.get("POSTGRES_PASSWORD", "postgres"),
     )
+    # docker-compose's `depends_on` only waits for the postgres container to
+    # start, not for it to actually accept connections yet - confirmed live:
+    # the API crashed on startup with "connection refused" while Postgres was
+    # still a few seconds from ready, and uvicorn doesn't retry a failed
+    # lifespan startup. Retry with backoff here for the same reason
+    # get_cursor() already retries mid-stream Postgres outages below.
+    last_exc: OperationalError | None = None
+    for attempt in range(10):
+        try:
+            _pool = ThreadedConnectionPool(**kwargs)
+            return
+        except OperationalError as exc:
+            last_exc = exc
+            time.sleep(min(2**attempt, 10))
+    raise last_exc
 
 
 def close_pool() -> None:

@@ -13,3 +13,4 @@ volumes/
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
+.run/

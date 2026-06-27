@@ -281,5 +281,5 @@ def get_reorder_recommendations(limit: int = Query(50, ge=1)):
             )
         )
 
-    recommendations.sort(key=lambda r: r.days_until_stockout if r.days_until_stockout is not None else float("inf"))
+    recommendations.sort(key=lambda r: rules.reorder_priority(r.days_until_stockout, r.quantity_on_hand))
     return recommendations[:limit]

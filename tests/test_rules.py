@@ -63,3 +63,27 @@ def test_recommended_reorder_quantity_never_negative():
         quantity_on_hand=500, daily_consumption=10.0, lead_time_days=7, safety_stock_days=3
     )
     assert qty == 0
+
+
+def test_reorder_priority_breaks_ties_among_already_oversold_products():
+    """Regression test: days_until_stockout floors quantity_on_hand at 0
+    before dividing, so every already-oversold product ties at exactly 0.0
+    under that key alone - found while reviewing /reorder-recommendations
+    output where the "top 10" turned out to be an arbitrary subset of 170
+    oversold products, not the 10 most urgent. The deepest deficit (most
+    negative quantity_on_hand) must sort first among ties.
+    """
+    keys = [rules.reorder_priority(0.0, -2), rules.reorder_priority(0.0, -640), rules.reorder_priority(0.0, -10)]
+    assert sorted(keys) == [
+        rules.reorder_priority(0.0, -640),
+        rules.reorder_priority(0.0, -10),
+        rules.reorder_priority(0.0, -2),
+    ]
+
+
+def test_reorder_priority_orders_by_days_remaining_first():
+    assert rules.reorder_priority(1.0, -1000) < rules.reorder_priority(2.0, 0)
+
+
+def test_reorder_priority_not_at_risk_sorts_last():
+    assert rules.reorder_priority(5.0, -1000) < rules.reorder_priority(None, -1000)

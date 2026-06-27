@@ -94,7 +94,16 @@ services:
     image: apache/spark:3.5.7-python3
     container_name: inventory-spark
     user: root
-    entrypoint: ["tail", "-f", "/dev/null"]
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        # spark/utils.py imports psycopg2 directly (plain upserts inside
+        # foreachBatch, not Spark's JDBC writer - see its module docstring),
+        # but apache/spark:3.5.7-python3 doesn't ship it and this container
+        # gets recreated from a clean image on every `docker compose up`, so
+        # this has to be installed on every startup, not just once.
+        pip install --no-cache-dir psycopg2-binary==2.9.9
+        exec tail -f /dev/null
     environment:
       PYTHONPATH: /opt/inventory-pipeline
       KAFKA_BROKER: redpanda:9092
@@ -207,7 +216,18 @@ services:
       # already binds host:8000.
       - "8001:8000"
     depends_on:
-      - postgres
+      # condition: service_healthy, not just the default "container started":
+      # api/db.py's init_pool() used to crash the whole app on first boot
+      # whenever Postgres's container had started but wasn't yet accepting
+      # connections - plain `depends_on: [postgres]` doesn't wait for that.
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     deploy:
       resources:
         limits:
