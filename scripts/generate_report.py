@@ -302,12 +302,32 @@ def fmt_int(n) -> str:
     return f"{int(n):,}"
 
 
-def status_badge(passed: bool) -> str:
-    return (
-        '<span class="badge good"><span aria-hidden="true">✓</span> Pass</span>'
-        if passed
-        else '<span class="badge critical"><span aria-hidden="true">✕</span> Fail</span>'
-    )
+ICON_PATHS = {
+    "check": "M20 6 9 17l-5-5",
+    "x": "M18 6 6 18M6 6l12 12",
+    "list": "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",
+    "layers": "M12 3 2 8l10 5 10-5-10-5zM2 13l10 5 10-5M2 18l10 5 10-5",
+    "shield": "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM9 12l2 2 4-4",
+    "zap": "M13 2 4 14h7l-1 8 9-12h-7l1-8z",
+    "db": "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+    "code": "M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14",
+    "grid": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    "clock": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
+    "alert": "M12 3 2 20h20L12 3zM12 10v4M12 17h.01",
+    "cart": "M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 8H6M10 21h.01M18 21h.01",
+    "pulse": "M3 12h4l3-8 4 16 3-8h4",
+    "moon": "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+    "sun": "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
+}
+
+
+def icon(name: str, cls: str = "ico") -> str:
+    return f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="{ICON_PATHS[name]}"/></svg>'
+
+
+def count(value: float, suffix: str = "") -> str:
+    """A number that counts up when it scrolls into view; the final value is in the HTML."""
+    return f'<span data-count="{value}" data-suffix="{E(suffix)}">{value:,.0f}{E(suffix)}</span>'
 
 
 def risk_badge(days) -> str:
@@ -318,6 +338,26 @@ def risk_badge(days) -> str:
     if days < 7:
         return '<span class="badge warning"><span aria-hidden="true">▲</span> Warning</span>'
     return '<span class="badge good"><span aria-hidden="true">✓</span> OK</span>'
+
+
+JSON_TOKEN = re.compile(r'("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)')
+
+
+def highlight_json(text: str) -> str:
+    """Escapes JSON for HTML and wraps keys, strings, numbers and literals in colour classes."""
+    out, pos = [], 0
+    for m in JSON_TOKEN.finditer(text):
+        out.append(E(text[pos:m.start()]))
+        if m.group(1):
+            cls = "j-k" if m.group(2) else "j-s"
+            out.append(f"<span class='{cls}'>{E(m.group(1))}</span>{E(m.group(2) or '')}")
+        elif m.group(3):
+            out.append(f"<span class='j-b'>{m.group(3)}</span>")
+        else:
+            out.append(f"<span class='j-n'>{m.group(4)}</span>")
+        pos = m.end()
+    out.append(E(text[pos:]))
+    return "".join(out)
 
 
 def column_chart(buckets: list[tuple[str, int]], title: str) -> str:
@@ -348,7 +388,7 @@ def column_chart(buckets: list[tuple[str, int]], title: str) -> str:
             f"L{x + bar_w:.1f},{pad_t + plot_h:.1f} Z"
         )
         parts.append(
-            f'<g class="bar" tabindex="0" data-label="{E(label)}" data-value="{value:,} order lines">'
+            f'<g class="bar" tabindex="0" style="--i:{i}" data-label="{E(label)}" data-value="{value:,} order lines">'
             f'<rect x="{pad_l + i * slot:.1f}" y="{pad_t}" width="{slot:.1f}" height="{plot_h}" class="hit"/>'
             f'<path d="{path}" class="mark"/></g>'
         )
@@ -376,9 +416,14 @@ def render(ctx: dict) -> str:
         return string.capwords(products.get(pid, pid).lower())
 
     check_rows = "".join(
-        f"<tr><td>{status_badge(c['passed'])}</td><td><strong>{E(c['name'])}</strong>"
-        f"<div class='muted'>{E(c['why'])}</div></td><td>{E(c['expected'])}</td><td>{E(c['actual'])}</td></tr>"
-        for c in checks
+        f"<li class='check {'pass' if c['passed'] else 'fail'}' style='--i:{i}'>"
+        f"<span class='check-icon'>{icon('check' if c['passed'] else 'x')}</span>"
+        f"<div><div class='check-name'>{E(c['name'])}"
+        f"<span class='pill {'ok' if c['passed'] else 'bad'}'>{'Pass' if c['passed'] else 'Fail'}</span></div>"
+        f"<div class='check-why'>{E(c['why'])}</div></div>"
+        f"<div class='check-val'><span class='k'>Expected</span><span class='v'>{E(c['expected'])}</span></div>"
+        f"<div class='check-val actual'><span class='k'>Actual</span><span class='v'>{E(c['actual'])}</span></div></li>"
+        for i, c in enumerate(checks)
     )
 
     # Unfulfilled orders and the reason for each.
@@ -391,31 +436,31 @@ def render(ctx: dict) -> str:
     ):
         oid = a["details"].get("order_id", "")
         src = orders_by_id.get(oid, {})
+        injected_cause = oid in injected
         cause = (
             "Simulated warehouse outage (fulfilment never sent)"
-            if oid in injected
+            if injected_cause
             else "Fulfilment rejected by data-quality rules"
             if oid in orders_by_id
             else "Not in the expected list"
         )
         unfulfilled_rows += (
             f"<tr><td class='mono'>{E(oid.rsplit(':', 1)[0])}</td><td>{E(name(a['product_id']))}"
-            f"<div class='muted mono'>{E(a['product_id'])}</div></td><td>{E(a['warehouse_id'])}</td>"
+            f"<div class='sub-id'>{E(a['product_id'])}</div></td><td>{E(a['warehouse_id'])}</td>"
             f"<td class='num'>{fmt_int(a['details'].get('quantity', 0))}</td>"
-            f"<td>{E(src.get('order_timestamp', '')[11:16])}</td><td>{E(cause)}</td></tr>"
+            f"<td class='mono'>{E(src.get('order_timestamp', '')[11:16])}</td>"
+            f"<td><span class='badge {'neutral' if injected_cause else 'critical'}'>{E(cause)}</span></td></tr>"
         )
 
     recs = ctx["reorder"]["body"] if ctx["reorder"]["status"] == 200 else []
     reorder_rows = ""
     risk_mix = Counter(r["risk_level"] for r in recs)
     for r in recs[:12]:
-        days = r["days_until_stockout"]
-        days_text = "—" if days is None else f"{days:.1f}"
         reorder_rows += (
-            f"<tr><td>{E(name(r['product_id']))}<div class='muted mono'>{E(r['product_id'])}</div></td>"
+            f"<tr><td>{E(name(r['product_id']))}<div class='sub-id'>{E(r['product_id'])}</div></td>"
             f"<td>{E(r['warehouse_id'])}</td><td class='num'>{fmt_int(r['quantity_on_hand'])}</td>"
-            f"<td class='num'>{r['avg_daily_consumption']:.1f}</td><td class='num'>{days_text}</td>"
-            f"<td>{risk_badge(days)}</td>"
+            f"<td class='num'>{r['avg_daily_consumption']:.1f}</td><td class='num'>{'—' if r['days_until_stockout'] is None else f"{r['days_until_stockout']:.1f}"}</td>"
+            f"<td>{risk_badge(r['days_until_stockout'])}</td>"
             f"<td class='num'><strong>{fmt_int(r['recommended_reorder_quantity'])}</strong></td></tr>"
         )
 
@@ -439,15 +484,17 @@ def render(ctx: dict) -> str:
                 f"event_type={ev.get('event_type')!s}, delta={ev.get('delta_quantity')}, ts={str(ev.get('event_timestamp'))[:16]}"
             )
     dlq_counts = Counter(m_.get("reason") for m_ in ctx["dlq"])
+    dlq_max = max(dlq_counts.values(), default=1)
     dlq_rows = "".join(
-        f"<tr><td class='mono'>{E(reason)}</td><td class='num'>{n}</td><td>{E(dlq_examples.get(reason, ''))}</td></tr>"
+        f"<tr><td class='mono'>{E(reason)}</td><td class='num nowrap'><span class='minibar' aria-hidden='true'>"
+        f"<i style='--w:{n / dlq_max:.2f}'></i></span>{n}</td><td class='small'>{E(dlq_examples.get(reason, ''))}</td></tr>"
         for reason, n in dlq_counts.most_common()
     )
 
     api_blocks = "".join(
-        f"<div class='api'><div class='api-req'><span class='method'>GET</span> <span class='mono'>{E(c['path'])}</span>"
+        f"<div class='api'><div class='api-req'><span class='method'>GET</span><span class='mono'>{E(c['path'])}</span>"
         f"<span class='api-status {'ok' if c['status'] == 200 else 'bad'}'>{c['status']}</span></div>"
-        f"<pre>{E(json.dumps(c['body'], indent=2, default=str)[:1400])}</pre></div>"
+        f"<pre>{highlight_json(json.dumps(c['body'], indent=2, default=str)[:1400])}</pre></div>"
         for c in ctx["api_calls"]
     )
 
@@ -459,53 +506,81 @@ def render(ctx: dict) -> str:
     # This is total run time, not per-event latency.
     end_to_end_seconds = (ingest_times[-1] - started).total_seconds() if ingest_times else 0
     anomalies = ctx["pg"]["anomalies"]
+    unfulfilled_count = sum(1 for a in anomalies if a["anomaly_type"] == "unfulfilled_order")
+    spike_count = sum(1 for a in anomalies if a["anomaly_type"] == "volume_spike")
+    dupes = int(ctx["metrics"].get("validator_events_duplicate_total", 0))
+
+    tiles = [
+        ("list", count(rc["orders"]), f"real order lines ({fmt_int(rc['invoices'])} invoices)"),
+        ("db", count(len(events)), "stock changes written to Postgres"),
+        ("grid", count(rc["warehouse_product_pairs"]), f"stock positions tracked ({fmt_int(rc['products'])} products)"),
+        ("clock", count(round(end_to_end_seconds), "s"), "replay start to last write, incl. Spark start-up"),
+        ("alert", count(len(anomalies)), f"anomalies flagged ({unfulfilled_count} unfulfilled, {spike_count} spike)"),
+        ("cart", count(len(recs)), "products flagged for reorder"),
+    ]
+    tiles_html = "".join(
+        f"<div class='tile' style='--i:{i}'><div class='ico-wrap'>{icon(ic)}</div><div class='v'>{v}</div>"
+        f"<div class='l'>{E(label)}</div></div>"
+        for i, (ic, v, label) in enumerate(tiles)
+    )
 
     flow = [
-        ("Source", f"{fmt_int(rc['orders'])} orders<br>{fmt_int(m['expected']['deltas_sent_from_source'])} stock changes", f"Real UCI transactions + {sum(m['injected']['faults_by_kind'].values())} injected faults"),
-        ("Kafka (Redpanda)", "4 topics", "partitioned by warehouse_id"),
-        ("Validator", f"{fmt_int(len(events))} passed<br>{sum(dlq_counts.values())} to DLQ · {int(ctx['metrics'].get('validator_events_duplicate_total', 0))} dupes", "Avro schema → business rules → Redis idempotency"),
-        ("Spark Streaming", f"{fmt_int(ctx['pg']['window_rows'])} window rows<br>{len(anomalies)} anomalies", "upsert · 5-min windows · order↔fulfilment join"),
-        ("Postgres hot tier", f"{fmt_int(len(ctx['pg']['current']))} stock positions", "idempotent upserts"),
-        ("FastAPI", "freshness-gated", "availability · reorder"),
+        ("list", "Source", f"{fmt_int(rc['orders'])} orders<br>{fmt_int(m['expected']['deltas_sent_from_source'])} stock changes",
+         f"Real UCI transactions + {sum(m['injected']['faults_by_kind'].values())} injected faults", ""),
+        ("layers", "Kafka", "4 topics", "Redpanda, partitioned by warehouse_id", ""),
+        ("shield", "Validator", f"{fmt_int(len(events))} passed<br>{dupes} duplicates dropped",
+         "Avro schema → business rules → Redis idempotency", f"{sum(dlq_counts.values())} → dead-letter queue"),
+        ("zap", "Spark", f"{fmt_int(ctx['pg']['window_rows'])} window rows<br>{len(anomalies)} anomalies",
+         "upserts · 5-min windows · order↔fulfilment join", ""),
+        ("db", "Postgres", f"{fmt_int(len(ctx['pg']['current']))} stock positions", "idempotent upserts", ""),
+        ("code", "FastAPI", "freshness-gated", "availability · reorder", ""),
     ]
-    flow_html = '<div class="flow">' + '<div class="arrow" aria-hidden="true">→</div>'.join(
-        f"<div class='stage'><div class='stage-name'>{E(n)}</div><div class='stage-num'>{v}</div><div class='muted small'>{E(d)}</div></div>"
-        for n, v, d in flow
+    stage_html = [
+        f"<div class='stage' style='--i:{i}'><div class='stage-top'>{icon(ic)}<span class='stage-name'>{E(n)}</span>"
+        f"<span class='stage-n'>0{i + 1}</span></div><div class='stage-num'>{v}</div><div class='stage-desc'>{E(d)}</div>"
+        + (f"<span class='stage-tag'>{E(tag)}</span>" if tag else "")
+        + "</div>"
+        for i, (ic, n, v, d, tag) in enumerate(flow)
+    ]
+    flow_html = "<div class='flow'>" + "".join(
+        stage + (f"<div class='link' style='--i:{i}' aria-hidden='true'><span class='packet'></span></div>" if i < len(stage_html) - 1 else "")
+        for i, stage in enumerate(stage_html)
     ) + "</div>"
 
+    circumference = 2 * 3.14159265 * 52
     generated = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
     return TEMPLATE.format(
         css=CSS,
         js=JS,
+        head_js=HEAD_JS,
+        brand_icon=icon("pulse"),
+        theme_icons=icon("moon", "ico moon") + icon("sun", "ico sun"),
         generated=E(generated),
         run_id=E(run["nonce"]),
         replay_date=E(datetime.fromisoformat(m["replay_date"]).strftime("%d %B %Y")),
         verdict_class="ok" if all_ok else "bad",
-        verdict_icon="✓" if all_ok else "✕",
+        verdict_icon=icon("check" if all_ok else "x"),
+        verdict_word="All checks passed" if all_ok else "Needs attention",
         verdict_text=(
             f"All {len(checks)} correctness checks passed"
             if all_ok
             else f"{passed} of {len(checks)} correctness checks passed — {len(checks) - passed} need attention"
         ),
-        orders=fmt_int(rc["orders"]),
-        invoices=fmt_int(rc["invoices"]),
-        products=fmt_int(rc["products"]),
-        pairs=fmt_int(rc["warehouse_product_pairs"]),
-        events=fmt_int(len(events)),
-        end_to_end=f"{end_to_end_seconds:.0f}s",
-        anomaly_count=len(anomalies),
-        unfulfilled_count=sum(1 for a in anomalies if a["anomaly_type"] == "unfulfilled_order"),
-        spike_count=sum(1 for a in anomalies if a["anomaly_type"] == "volume_spike"),
-        reorder_count=fmt_int(len(recs)),
+        passed=passed,
+        total=len(checks),
+        ring_c=f"{circumference:.2f}",
+        ring_off=f"{circumference * (1 - passed / max(len(checks), 1)):.2f}",
+        tiles=tiles_html,
         reorder_summary=(
-            f"{fmt_int(len(recs))} of {fmt_int(rc['warehouse_product_pairs'])} stock positions are at or below their reorder "
-            f"point: {risk_mix['critical']} critical (&lt;3 days left), {risk_mix['warning']} warning (&lt;7 days), "
-            f"{risk_mix['ok']} still above 7 days. The 12 most urgent are shown."
+            f"<strong>{fmt_int(len(recs))}</strong> of {fmt_int(rc['warehouse_product_pairs'])} stock positions are at or below "
+            f"their reorder point: <span class='badge critical'>{risk_mix['critical']} critical</span> (&lt;3 days left), "
+            f"<span class='badge warning'>{risk_mix['warning']} warning</span> (&lt;7 days), "
+            f"<span class='badge good'>{risk_mix['ok']} ok</span> (above 7 days). The 12 most urgent are shown."
         ),
         flow=flow_html,
         check_rows=check_rows,
         big_product=E(name(big["product_id"])) if big else "",
-        big_qty=fmt_int(abs(big["delta_quantity"])) if big else "",
+        big_qty=count(abs(big["delta_quantity"])) if big else "",
         big_time=E(big["event_timestamp"][11:16]) if big else "",
         unfulfilled_rows=unfulfilled_rows or "<tr><td colspan='6'>None detected</td></tr>",
         reorder_rows=reorder_rows or "<tr><td colspan='7'>API returned no recommendations (see status above)</td></tr>",
@@ -519,140 +594,355 @@ def render(ctx: dict) -> str:
     )
 
 
-CSS = """
-:root{color-scheme:light;--page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink2:#666666;--grid:#e7e7e7;--axis:#c2c2c2;
---border:rgba(11,11,11,.10);--series:#257de0;--good:#0aac23;--good-ink:#006c10;--warning:#fbb315;--critical:#dc3c3d;--code:#f3f3f3}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
---grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--series:#338ced;--good-ink:#53c556;--code:#222}}
-*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1120px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:28px;margin:0 0 4px}h2{font-size:20px;margin:40px 0 4px}h3{font-size:16px;margin:0 0 6px}
-p{margin:6px 0}.lede{color:var(--ink2);max-width:780px}.muted{color:var(--ink2)}.small{font-size:12px}
-.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-top:14px}
-.meta{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2);font-size:13px;margin-top:8px}
-.verdict{display:flex;align-items:center;gap:14px;border-radius:12px;padding:16px 20px;margin-top:20px;font-size:18px;font-weight:600;border:1px solid var(--border);background:var(--surface)}
-.verdict .icon{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;color:#fff;font-size:18px}
-.verdict.ok .icon{background:var(--good)}.verdict.bad .icon{background:var(--critical)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}
-.tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
-.tile .v{font-size:28px;font-weight:650;line-height:1.1}.tile .l{color:var(--ink2);font-size:13px;margin-top:4px}
-.flow{display:flex;align-items:stretch;gap:6px;overflow-x:auto;padding:4px 0}
-.stage{flex:1 1 0;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px}
-.stage-name{font-weight:650;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
-.stage-num{font-size:15px;font-weight:600;margin:6px 0}.arrow{align-self:center;color:var(--ink2);font-size:20px}
-table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;color:var(--ink2);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
-th,td{padding:9px 10px;border-bottom:1px solid var(--grid);vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums}
-.badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--border)}
-.badge.good{color:var(--good-ink)}.badge.good span{color:var(--good)}.badge.critical{color:var(--critical)}
-.badge.warning span{color:var(--warning)}.badge.neutral{color:var(--ink2)}
-.story{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media (max-width:820px){.story{grid-template-columns:1fr}}
-.callout{border-left:4px solid var(--critical);padding-left:14px}.callout.good{border-left-color:var(--good)}
-.bignum{font-size:40px;font-weight:700;line-height:1}
-.chart{width:100%;height:auto;display:block}.chart .grid{stroke:var(--grid);stroke-width:1}.chart .axis{stroke:var(--axis);stroke-width:1}
-.chart .tick{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}.chart .mark{fill:var(--series)}
-.chart .hit{fill:transparent}.chart .bar:hover .mark,.chart .bar:focus .mark{opacity:.75}.chart .bar:focus{outline:none}
-#tip{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.12);display:none}
-#tip strong{display:block;font-size:15px}
-.tableview{margin-top:8px;font-size:13px}.tableview summary{cursor:pointer;color:var(--ink2)}
-.api{margin-top:12px}.api-req{display:flex;gap:8px;align-items:center}.method{font-weight:700;font-size:12px;color:var(--ink2)}
-.api-status{margin-left:auto;font-weight:700;font-size:12px;padding:1px 8px;border-radius:6px;border:1px solid var(--border)}
-.api-status.ok{color:var(--good-ink)}.api-status.bad{color:var(--critical)}
-pre{background:var(--code);border-radius:8px;padding:12px;overflow:auto;font-size:12.5px;max-height:320px;margin:6px 0 0}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media (max-width:820px){.grid2{grid-template-columns:1fr}}
-ul.tight{margin:6px 0;padding-left:18px}ul.tight li{margin:3px 0}
-footer{margin-top:40px;color:var(--ink2);font-size:13px}
-a{color:var(--series)}
-"""
+LIGHT = (
+    "color-scheme:light;--bg:#f6f8fb;--bg-2:#edf1f7;--surface:#ffffff;--surface-2:#f8fafc;--ink:#0f172a;--ink-2:#475569;"
+    "--ink-3:#64748b;--border:#e2e8f0;--border-2:#cbd5e1;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);"
+    "--good:#16a34a;--good-ink:#15803d;--good-soft:rgba(22,163,74,.11);--warn:#d97706;--warn-ink:#b45309;"
+    "--warn-soft:rgba(217,119,6,.12);--bad:#dc2626;--bad-ink:#b91c1c;--bad-soft:rgba(220,38,38,.09);--grid:#e8edf3;"
+    "--axis:#cbd5e1;--shadow:0 1px 2px rgba(15,23,42,.04),0 10px 30px -18px rgba(15,23,42,.18)"
+)
+DARK = (
+    "color-scheme:dark;--bg:#080c16;--bg-2:#121a2b;--surface:#0e1525;--surface-2:#131c2f;--ink:#e6eaf2;--ink-2:#a8b2c4;"
+    "--ink-3:#8a95ab;--border:#1e293d;--border-2:#2c3a55;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.13);"
+    "--good:#22c55e;--good-ink:#4ade80;--good-soft:rgba(34,197,94,.13);--warn:#f59e0b;--warn-ink:#fbbf24;"
+    "--warn-soft:rgba(245,158,11,.13);--bad:#f87171;--bad-ink:#fca5a5;--bad-soft:rgba(248,113,113,.12);--grid:#1b2538;"
+    "--axis:#334155;--shadow:0 1px 2px rgba(0,0,0,.3),0 14px 34px -18px rgba(0,0,0,.7)"
+)
+
+CSS = (
+    """
+:root{%LIGHT%;--sans:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;
+--mono:ui-monospace,"Cascadia Code","JetBrains Mono",Consolas,Menlo,monospace;--r:16px;--ease:cubic-bezier(.2,.7,.2,1)}
+:root[data-theme=dark]{%DARK%}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){%DARK%}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;transition:background .3s,color .3s}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:16px;top:12px;z-index:100;background:var(--surface);padding:8px 14px;border-radius:8px}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:var(--mono);font-size:.88em}.muted{color:var(--ink-3)}.small{font-size:13px}.nowrap{white-space:nowrap}
+code.path{font-family:var(--mono);font-size:.85em;background:var(--bg-2);padding:2px 7px;border-radius:6px}
+
+.nav{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:saturate(1.5) blur(14px);
+-webkit-backdrop-filter:saturate(1.5) blur(14px);border-bottom:1px solid var(--border)}
+.nav .wrap{display:flex;align-items:center;gap:18px;height:62px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--ink);white-space:nowrap;letter-spacing:-.01em}
+.brand:hover{text-decoration:none}.brand .muted{font-weight:500}
+.brand-mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;
+background:linear-gradient(135deg,#2563eb,#7c3aed);box-shadow:0 4px 14px -4px rgba(37,99,235,.6)}
+.brand-mark .ico{width:17px;height:17px;stroke-width:2.2}
+.nav-links{display:flex;gap:2px;margin-left:auto}
+.nav-links a{color:var(--ink-2);font-size:14px;font-weight:500;padding:7px 11px;border-radius:9px;transition:color .2s,background .2s}
+.nav-links a:hover{color:var(--ink);background:var(--bg-2);text-decoration:none}
+.nav-links a.active{color:var(--accent);background:var(--accent-soft)}
+.theme-btn{display:none;width:40px;height:40px;place-items:center;border-radius:11px;border:1px solid var(--border);background:var(--surface);
+color:var(--ink-2);cursor:pointer;transition:color .2s,border-color .2s,transform .2s}
+.js .theme-btn{display:grid}.theme-btn:hover{color:var(--ink);border-color:var(--border-2)}.theme-btn:active{transform:scale(.94)}
+.theme-btn .sun,[data-theme=dark] .theme-btn .moon{display:none}[data-theme=dark] .theme-btn .sun{display:block}
+@media (max-width:900px){.nav-links{display:none}.theme-btn{margin-left:auto}}
+
+.hero{position:relative;padding:60px 0 8px;isolation:isolate}
+.hero::before{content:"";position:absolute;inset:-80px 0 auto;height:560px;z-index:-1;pointer-events:none;
+background:radial-gradient(560px 280px at 18% 30%,var(--accent-soft),transparent 70%),radial-gradient(520px 260px at 88% 18%,var(--good-soft),transparent 70%)}
+.hero::after{content:"";position:absolute;inset:-80px 0 auto;height:560px;z-index:-1;pointer-events:none;opacity:.5;
+background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:44px 44px;
+-webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 20%,#000,transparent 75%);mask-image:radial-gradient(ellipse 70% 60% at 50% 20%,#000,transparent 75%)}
+.hero-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:36px;align-items:center}
+.hero-grid>*,.story>*,.grid2>*,.tiles>*{min-width:0}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:5px 13px;border-radius:999px}
+.live-dot{position:relative;width:7px;height:7px;border-radius:50%;background:currentColor}
+.live-dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;animation:ping 2.2s var(--ease) infinite}
+@keyframes ping{0%{transform:scale(1);opacity:.6}80%,100%{transform:scale(2.8);opacity:0}}
+h1{text-wrap:balance;font-size:clamp(32px,4.4vw,46px);line-height:1.08;letter-spacing:-.03em;margin:16px 0 14px;font-weight:800}
+h1 .grad{background:linear-gradient(90deg,var(--accent),#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--ink-2);font-size:17px;max-width:620px;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.chip{font-size:13px;color:var(--ink-2);background:var(--surface);border:1px solid var(--border);padding:4px 11px;border-radius:999px}
+.verdict{background:var(--surface);border:1px solid var(--border);border-radius:22px;padding:26px;display:flex;align-items:center;gap:22px;box-shadow:var(--shadow)}
+.ring{position:relative;width:124px;height:124px;flex:none}
+.ring svg{display:block;transform:rotate(-90deg)}.ring .track{stroke:var(--bg-2)}
+.ring .arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:var(--c);stroke-dashoffset:var(--off);transition:stroke-dashoffset 1.5s var(--ease) .25s}
+.verdict.bad .arc{stroke:var(--bad)}.js .verdict:not(.in) .arc{stroke-dashoffset:var(--c)}
+.ring-label{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.ring-label b{display:block;font-size:30px;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.ring-label span{font-size:12px;color:var(--ink-3)}
+.verdict h2{font-size:21px;line-height:1.25;margin:10px 0 6px;letter-spacing:-.015em}.verdict p{margin:0;color:var(--ink-2);font-size:14px}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;padding:3px 11px 3px 8px;border-radius:999px}
+.status .ico{width:15px;height:15px;stroke-width:2.6}.status.ok{color:var(--good-ink);background:var(--good-soft)}.status.bad{color:var(--bad-ink);background:var(--bad-soft)}
+
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin-top:36px}
+@media (max-width:1080px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:620px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px 16px 18px;box-shadow:var(--shadow);transition:border-color .25s,box-shadow .25s}
+.tile:hover{border-color:var(--border-2)}
+.ico-wrap{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);margin-bottom:14px}
+.tile .v{font-size:30px;font-weight:750;letter-spacing:-.025em;line-height:1.05;font-variant-numeric:tabular-nums}
+.tile .l{font-size:13px;color:var(--ink-3);margin-top:6px;line-height:1.4}
+
+section{padding:56px 0 0}
+.sec-head{margin-bottom:20px}
+.kicker{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+h2.title{font-size:clamp(23px,2.6vw,28px);letter-spacing:-.02em;margin:6px 0 6px;line-height:1.2}
+.sub{color:var(--ink-2);margin:0;max-width:780px;font-size:15.5px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:22px;box-shadow:var(--shadow)}
+h3{font-size:17px;margin:0 0 6px;letter-spacing:-.01em}
+.card>p{margin:4px 0 14px}
+
+.flow{display:flex;align-items:stretch}
+.stage{flex:1 1 0;min-width:0;background:var(--surface-2);border:1px solid var(--border);border-radius:13px;padding:14px;
+animation:glow 3.6s var(--ease) infinite;animation-delay:calc(var(--i) * .6s)}
+@keyframes glow{0%{border-color:var(--border);box-shadow:0 0 0 0 transparent}8%{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+26%,100%{border-color:var(--border);box-shadow:0 0 0 0 transparent}}
+.stage-top{display:flex;align-items:center;gap:8px;color:var(--accent);margin-bottom:10px}
+.stage-name{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2)}
+.stage-n{margin-left:auto;font:600 11px var(--mono);color:var(--ink-3)}
+.stage-num{font-size:15px;font-weight:650;line-height:1.4;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.stage-desc{font-size:12.5px;color:var(--ink-3);line-height:1.45}
+.stage-tag{display:inline-block;margin-top:10px;font-size:12px;font-weight:650;color:var(--bad-ink);background:var(--bad-soft);border-radius:7px;padding:2px 8px}
+.link{flex:0 0 28px;align-self:center;height:2px;position:relative;container-type:inline-size;
+background:repeating-linear-gradient(90deg,var(--border-2) 0 4px,transparent 4px 8px)}
+.packet{position:absolute;top:-3px;left:0;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent);opacity:0;
+animation:packet 3.6s linear infinite;animation-delay:calc(var(--i) * .6s + .3s)}
+@keyframes packet{0%{transform:translateX(0);opacity:0}2%{opacity:1}13%{opacity:1}16%,100%{transform:translateX(calc(100cqw - 8px));opacity:0}}
+@media (max-width:900px){.flow{flex-direction:column}.link{flex-basis:22px;width:2px;height:22px;
+background:repeating-linear-gradient(180deg,var(--border-2) 0 4px,transparent 4px 8px)}.packet{display:none}}
+
+.checks{list-style:none;margin:0;padding:0}
+.checks-head,.check{display:grid;grid-template-columns:40px minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.checks-head{padding:0 18px 12px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)}
+.check{padding:16px 18px;border-top:1px solid var(--border);border-radius:12px;transition:background .2s}
+.check:hover{background:var(--surface-2)}
+.check-icon{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--good-soft);color:var(--good)}
+.check-icon .ico{width:17px;height:17px;stroke-width:2.6}.check-icon path{stroke-dasharray:32;stroke-dashoffset:0;
+transition:stroke-dashoffset .5s var(--ease) calc(var(--i) * 70ms + .35s)}
+.check.fail .check-icon{background:var(--bad-soft);color:var(--bad)}
+.check-name{font-weight:650;line-height:1.45}.check-why{color:var(--ink-3);font-size:14px;margin-top:3px;line-height:1.5}
+.pill{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}
+.pill.ok{color:var(--good-ink);background:var(--good-soft)}.pill.bad{color:var(--bad-ink);background:var(--bad-soft)}
+.check-val .k{display:none}.check-val .v{font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.check-val.actual .v{color:var(--ink);font-weight:600}
+@media (max-width:820px){.checks-head{display:none}.check{grid-template-columns:32px minmax(0,1fr);gap:6px 14px;padding:16px 8px}
+.check-val{grid-column:2}.check-val .k{display:inline;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-right:8px}}
+
+.story{display:grid;grid-template-columns:1fr 1.25fr;gap:16px;margin-bottom:16px}
+.callout{position:relative;overflow:hidden}
+.callout::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--bad)}.callout.good::before{background:var(--good)}.callout.info::before{background:var(--accent)}
+.bignum{font-size:clamp(44px,6vw,64px);font-weight:800;letter-spacing:-.04em;line-height:1;color:var(--bad);font-variant-numeric:tabular-nums;margin:12px 0 8px}
+.minibar{display:inline-block;width:70px;height:6px;border-radius:99px;background:var(--bg-2);overflow:hidden;vertical-align:middle;margin-right:10px}
+.minibar i{display:block;height:100%;border-radius:inherit;background:var(--bad);transform-origin:left;transform:scaleX(var(--w));transition:transform .9s var(--ease) .3s}
+
+.table-wrap{overflow-x:auto;margin:0 -4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);padding:0 12px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--border);vertical-align:top}tbody tr:last-child td{border-bottom:0}
+tbody tr{transition:background .2s}tbody tr:hover{background:var(--surface-2)}
+.num{text-align:right;font-variant-numeric:tabular-nums}.sub-id{font-family:var(--mono);font-size:12px;color:var(--ink-3);margin-top:2px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:2px 10px;border-radius:999px;white-space:nowrap}
+.badge.good{color:var(--good-ink);background:var(--good-soft)}.badge.critical{color:var(--bad-ink);background:var(--bad-soft)}
+.badge.warning{color:var(--warn-ink);background:var(--warn-soft)}.badge.neutral{color:var(--ink-2);background:var(--bg-2)}
+.summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 16px;color:var(--ink-2)}
+
+.chart{width:100%;height:auto;display:block;margin-top:8px}.chart .grid{stroke:var(--grid);stroke-width:1}.chart .axis{stroke:var(--axis);stroke-width:1}
+.chart .tick{fill:var(--ink-3);font-size:11px;font-family:var(--sans);font-variant-numeric:tabular-nums}
+.chart .mark{fill:var(--accent);transform-box:fill-box;transform-origin:50% 100%;transition:transform .7s var(--ease) calc(var(--i) * 16ms),opacity .2s}
+.chart .hit{fill:transparent}.chart .bar{cursor:pointer}.chart .bar:hover .mark,.chart .bar:focus .mark{opacity:.65}.chart .bar:focus{outline:none}
+#tip{position:fixed;z-index:60;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:9px;padding:7px 11px;font-size:13px;
+box-shadow:0 8px 24px rgba(0,0,0,.2);display:none}#tip strong{display:block;font-size:15px}
+.tableview{margin-top:10px;font-size:13px}.tableview summary{cursor:pointer;color:var(--ink-3)}.tableview table{margin-top:8px;max-width:360px}
+.note{margin:12px 0 0;font-size:14px;color:var(--ink-2)}
+
+.api-grid{display:grid;gap:14px}
+.api{border:1px solid var(--border);border-radius:13px;overflow:hidden;background:var(--surface)}
+.api-req{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--border)}
+.method{font:700 11.5px var(--mono);color:var(--good-ink);background:var(--good-soft);padding:2px 8px;border-radius:6px}
+.api-status{margin-left:auto;font:700 12px var(--mono);padding:2px 9px;border-radius:6px}
+.api-status.ok{color:var(--good-ink);background:var(--good-soft)}.api-status.bad{color:var(--bad-ink);background:var(--bad-soft)}
+pre{margin:0;background:#0b1222;color:#dbe3f0;padding:16px 18px;font:13px/1.65 var(--mono);overflow:auto;max-height:300px}
+.j-k{color:#7dd3fc}.j-s{color:#86efac}.j-n{color:#fcd34d}.j-b{color:#f0abfc}
+
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ul.tight{margin:8px 0 0;padding-left:20px;color:var(--ink-2)}ul.tight li{margin:6px 0}ul.tight strong{color:var(--ink)}
+.foot{margin-top:64px;padding:28px 0 52px;border-top:1px solid var(--border);color:var(--ink-3);font-size:13px;overflow-wrap:anywhere}
+@media (max-width:900px){.hero-grid,.story,.grid2{grid-template-columns:1fr}.hero{padding-top:40px}}
+@media (max-width:520px){.wrap{padding:0 16px}.verdict{flex-direction:column;text-align:center}.card{padding:18px}}
+
+.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .7s var(--ease),transform .7s var(--ease)}
+.js .reveal.in{opacity:1;transform:none}
+.js .tiles.reveal,.js .checks.reveal{opacity:1;transform:none}
+.js .tiles .tile,.js .checks .check{opacity:0;transform:translateY(14px)}
+.js .tiles .tile{transition:opacity .6s var(--ease) calc(var(--i) * 70ms),transform .6s var(--ease) calc(var(--i) * 70ms),border-color .25s}
+.js .checks .check{transition:opacity .5s var(--ease) calc(var(--i) * 70ms),transform .5s var(--ease) calc(var(--i) * 70ms),background .2s}
+.js .tiles.in .tile,.js .checks.in .check{opacity:1;transform:none}
+.js .checks:not(.in) .check-icon path{stroke-dashoffset:32}
+.js .reveal:not(.in) .minibar i{transform:scaleX(0)}
+.js .reveal:not(.in) .chart .mark{transform:scaleY(0)}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}
+html{scroll-behavior:auto}.packet{display:none}}
+@media print{.nav,.theme-btn,#tip,.hero::after{display:none}*{animation:none!important;transition:none!important}
+body{background:#fff}.card,.tile,.verdict{box-shadow:none}section{break-inside:avoid-page}}
+""".replace("%LIGHT%", LIGHT).replace("%DARK%", DARK)
+)
+
+# Runs in <head> so the saved theme applies before first paint (no flash).
+HEAD_JS = (
+    "document.documentElement.classList.add('js');"
+    "try{var t=localStorage.getItem('report-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}"
+)
 
 JS = """
+(function(){
+const root=document.documentElement;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Theme toggle: starts from the system setting, remembers the user's choice.
+const btn=document.getElementById('theme');
+if(!root.dataset.theme)root.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+btn.addEventListener('click',()=>{const t=root.dataset.theme==='dark'?'light':'dark';root.dataset.theme=t;
+try{localStorage.setItem('report-theme',t)}catch(e){}});
+
+// Numbers count up from zero the first time they scroll into view.
+function countUp(el){const end=+el.dataset.count,suf=el.dataset.suffix||'',t0=performance.now(),dur=1200;
+function step(t){const p=Math.min((t-t0)/dur,1),e=1-Math.pow(1-p,3);
+el.textContent=Math.round(end*e).toLocaleString('en-US')+suf;if(p<1)requestAnimationFrame(step);}
+requestAnimationFrame(step);}
+
+// Sections fade in once; with reduced motion everything is shown at once.
+const items=[...document.querySelectorAll('.reveal')];
+function show(el){el.classList.add('in');if(!reduce)el.querySelectorAll('[data-count]').forEach(countUp);}
+if(reduce||!('IntersectionObserver' in window)){items.forEach(el=>el.classList.add('in'));}
+else{const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){show(e.target);io.unobserve(e.target);}}),
+{threshold:.08,rootMargin:'0px 0px -40px 0px'});items.forEach(el=>io.observe(el));}
+addEventListener('beforeprint',()=>items.forEach(el=>el.classList.add('in')));
+
+// Highlight the nav link for the section in view.
+const links=[...document.querySelectorAll('.nav-links a')];
+if('IntersectionObserver' in window){const spy=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;
+links.forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+e.target.id));}),{rootMargin:'-40% 0px -55% 0px'});
+document.querySelectorAll('main [id]').forEach(s=>spy.observe(s));}
+
+// Chart tooltips, for pointer and keyboard.
 const tip=document.getElementById('tip');
-function show(e,g){const r=g.getBoundingClientRect();tip.replaceChildren();
+function tipShow(e,g){const r=g.getBoundingClientRect();tip.replaceChildren();
 const v=document.createElement('strong');v.textContent=g.dataset.value;const l=document.createElement('span');
 l.textContent='from '+g.dataset.label;tip.append(v,l);tip.style.display='block';
-const x=e&&e.clientX?e.clientX:r.left+r.width/2, y=e&&e.clientY?e.clientY:r.top;
-tip.style.left=Math.min(x+12,innerWidth-170)+'px';tip.style.top=(y-48)+'px';}
-document.querySelectorAll('.bar').forEach(g=>{g.addEventListener('pointermove',e=>show(e,g));
-g.addEventListener('focus',()=>show(null,g));g.addEventListener('pointerleave',()=>tip.style.display='none');
+const x=e&&e.clientX?e.clientX:r.left+r.width/2,y=e&&e.clientY?e.clientY:r.top;
+tip.style.left=Math.min(x+12,innerWidth-180)+'px';tip.style.top=(y-56)+'px';}
+document.querySelectorAll('.bar').forEach(g=>{g.addEventListener('pointermove',e=>tipShow(e,g));
+g.addEventListener('focus',()=>tipShow(null,g));g.addEventListener('pointerleave',()=>tip.style.display='none');
 g.addEventListener('blur',()=>tip.style.display='none');});
+})();
 """
 
 TEMPLATE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Inventory Sync Pipeline — Run Report</title><style>{css}</style></head>
-<body><main>
-<h1>Real-Time Inventory Sync Engine — Run Report</h1>
-<p class="lede">A real online retailer's trading day (<strong>{replay_date}</strong>, UCI Online Retail II) was replayed through the
-live pipeline: Kafka → validation &amp; dedup → Spark Structured Streaming → Postgres → REST API. Every number below was read back
-from the running system and checked against outcomes written down <em>before</em> the run.</p>
-<div class="meta"><span>Generated {generated}</span><span>Run id <span class="mono">{run_id}</span></span><span>Times shown are the original 2011 times (the replay shifts them to "now")</span></div>
+<meta name="color-scheme" content="light dark">
+<title>Inventory Sync Pipeline — Run Report</title><script>{head_js}</script><style>{css}</style></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<nav class="nav" aria-label="Report sections"><div class="wrap">
+<a class="brand" href="#overview"><span class="brand-mark">{brand_icon}</span>Inventory Sync<span class="muted">· Run report</span></a>
+<div class="nav-links"><a href="#overview">Overview</a><a href="#pipeline">Pipeline</a><a href="#checks">Checks</a><a href="#caught">Caught</a>
+<a href="#reorder">Reorder</a><a href="#trading-day">Trading day</a><a href="#api">API</a><a href="#data">Data</a></div>
+<button class="theme-btn" id="theme" type="button" aria-label="Switch between light and dark theme">{theme_icons}</button>
+</div></nav>
 
-<div class="verdict {verdict_class}"><span class="icon" aria-hidden="true">{verdict_icon}</span>{verdict_text}</div>
-
-<div class="tiles">
-<div class="tile"><div class="v">{orders}</div><div class="l">real order lines ({invoices} invoices)</div></div>
-<div class="tile"><div class="v">{events}</div><div class="l">stock changes written to the hot tier</div></div>
-<div class="tile"><div class="v">{pairs}</div><div class="l">stock positions tracked ({products} products)</div></div>
-<div class="tile"><div class="v">{end_to_end}</div><div class="l">replay start → last hot-tier write (includes Spark start-up)</div></div>
-<div class="tile"><div class="v">{anomaly_count}</div><div class="l">anomalies flagged ({unfulfilled_count} unfulfilled, {spike_count} spike)</div></div>
-<div class="tile"><div class="v">{reorder_count}</div><div class="l">products flagged for reorder</div></div>
+<main id="main">
+<header class="hero" id="overview"><div class="wrap">
+<div class="hero-grid">
+<div class="reveal">
+<span class="eyebrow"><span class="live-dot" aria-hidden="true"></span>Replay of {replay_date}</span>
+<h1>Real-Time Inventory <span class="grad">Sync Engine</span></h1>
+<p class="lede">A real online retailer's trading day (UCI Online Retail II) was streamed through the live pipeline: Kafka → validation &amp; dedup →
+Spark Structured Streaming → Postgres → REST API. Every number below was read back from the running system and checked against outcomes
+written down <em>before</em> the run.</p>
+<div class="chips"><span class="chip">Generated {generated}</span><span class="chip">Run <span class="mono">{run_id}</span></span>
+<span class="chip">Times shown are the original 2011 times</span></div>
 </div>
+<div class="verdict {verdict_class} reveal" role="status">
+<div class="ring" style="--c:{ring_c};--off:{ring_off}">
+<svg viewBox="0 0 124 124" width="124" height="124" aria-hidden="true"><circle class="track" cx="62" cy="62" r="52" fill="none" stroke-width="10"/>
+<circle class="arc" cx="62" cy="62" r="52" fill="none" stroke-width="10"/></svg>
+<div class="ring-label"><div><b>{passed}/{total}</b><span>checks</span></div></div></div>
+<div><span class="status {verdict_class}">{verdict_icon}{verdict_word}</span><h2>{verdict_text}</h2>
+<p>Expected outcomes come from <code class="path">manifest.json</code>, written when the dataset was prepared.</p></div>
+</div>
+</div>
+<div class="tiles reveal">{tiles}</div>
+</div></header>
 
-<h2>How the data flowed</h2>
-<p class="muted">Counts are for this run only.</p>
-<div class="card">{flow}</div>
+<section id="pipeline"><div class="wrap">
+<div class="sec-head"><div class="kicker">Pipeline</div><h2 class="title">How the data flowed</h2><p class="sub">Counts are for this run only.</p></div>
+<div class="card reveal">{flow}</div>
+</div></section>
 
-<h2>Correctness checks — expected vs. actual</h2>
-<p class="muted">Expected values come from <span class="mono">sample_data/real/manifest.json</span>, written when the dataset was prepared.</p>
-<div class="card"><table><thead><tr><th style="width:90px">Result</th><th style="width:42%">Check</th><th>Expected</th><th>Actual</th></tr></thead><tbody>{check_rows}</tbody></table></div>
+<section id="checks"><div class="wrap">
+<div class="sec-head"><div class="kicker">Correctness</div><h2 class="title">Expected vs. actual</h2>
+<p class="sub">Each check compares what the running system did with the outcome recorded in <code class="path">sample_data/real/manifest.json</code>.</p></div>
+<div class="card"><div class="checks-head" aria-hidden="true"><span></span><span>Check</span><span>Expected</span><span>Actual</span></div>
+<ol class="checks reveal">{check_rows}</ol></div>
+</div></section>
 
-<h2>What the pipeline caught</h2>
+<section id="caught"><div class="wrap">
+<div class="sec-head"><div class="kicker">Data quality</div><h2 class="title">What the pipeline caught</h2>
+<p class="sub">Bad data is set aside with a reason instead of crashing the pipeline or corrupting stock.</p></div>
 <div class="story">
-<div class="card callout"><h3>A real 80,995-unit order</h3>
-<div class="bignum">{big_qty}</div><p class="muted">units of “{big_product}” — invoice 581483 at {big_time} on 9 Dec 2011, cancelled 12 minutes later.</p>
+<div class="card callout reveal"><h3>A real 80,995-unit order</h3>
+<div class="bignum">{big_qty}</div><p class="muted">units of “{big_product}”, invoice 581483 at {big_time} on 9 Dec 2011, cancelled 12 minutes later.</p>
 <p>This is a genuine data-entry error in the source data. Accepted blindly, it would have wiped out the stock figure for this product and made
 it look out of stock across the site. The validator's quantity rule (±1,000 per event) sent both the order's fulfilment and its
 cancellation to the dead-letter queue. Stock was never touched, and the order was flagged for human review as unfulfilled.</p></div>
-<div class="card"><h3>Dead-letter queue — quarantined, not crashed</h3>
-<table><thead><tr><th>Reason</th><th class="num">Events</th><th>Example</th></tr></thead><tbody>{dlq_rows}</tbody></table>
-<p class="small muted">The validator never stops on bad input. Each rejected event is kept with its reason so it can be fixed and replayed.</p></div>
+<div class="card reveal"><h3>Dead-letter queue</h3><p class="muted small">Quarantined, not crashed on. Each event keeps its reason so it can be fixed and replayed.</p>
+<div class="table-wrap"><table><thead><tr><th>Reason</th><th class="num">Events</th><th>Example</th></tr></thead><tbody>{dlq_rows}</tbody></table></div></div>
 </div>
-
-<div class="card"><h3>Orders the warehouse never fulfilled</h3>
-<p class="muted">Found by Spark's stream–stream join between <span class="mono">order.placed</span> and the fulfilment events. An order is flagged once the
+<div class="card reveal"><h3>Orders the warehouse never fulfilled</h3>
+<p class="muted">Found by Spark's stream–stream join between <code class="path">order.placed</code> and the fulfilment events. An order is flagged once the
 watermark proves no fulfilment can still arrive within the 2-minute grace window.</p>
-<table><thead><tr><th>Order line</th><th>Product</th><th>Warehouse</th><th class="num">Qty</th><th>Ordered</th><th>Why unfulfilled</th></tr></thead><tbody>{unfulfilled_rows}</tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Order line</th><th>Product</th><th>Warehouse</th><th class="num">Qty</th><th>Ordered</th><th>Why unfulfilled</th></tr></thead>
+<tbody>{unfulfilled_rows}</tbody></table></div></div>
+</div></section>
 
-<h2>What the business gets: reorder recommendations</h2>
-<p class="muted">Served live by <span class="mono">GET /reorder-recommendations</span>. Stock is the streaming position; demand is each product's real
-28-day average. Reorder point = 7-day lead time + 3 days of safety stock.</p>
-<p>{reorder_summary}</p>
-<div class="card"><table><thead><tr><th>Product</th><th>Warehouse</th><th class="num">On hand</th><th class="num">Units / day</th><th class="num">Days left</th><th>Risk</th><th class="num">Reorder qty</th></tr></thead><tbody>{reorder_rows}</tbody></table></div>
+<section id="reorder"><div class="wrap">
+<div class="sec-head"><div class="kicker">Business output</div><h2 class="title">Reorder recommendations</h2>
+<p class="sub">Served live by <code class="path">GET /reorder-recommendations</code>. Stock is the streaming position; demand is each product's real
+28-day average. Reorder point = 7-day lead time + 3 days of safety stock.</p></div>
+<p class="summary">{reorder_summary}</p>
+<div class="card reveal"><div class="table-wrap"><table><thead><tr><th>Product</th><th>Warehouse</th><th class="num">On hand</th><th class="num">Units / day</th>
+<th class="num">Days left</th><th>Risk</th><th class="num">Reorder qty</th></tr></thead><tbody>{reorder_rows}</tbody></table></div></div>
+</div></section>
 
-<h2>The real trading day</h2>
-<div class="card"><h3>Real order lines per 15 minutes, 9 Dec 2011</h3><p class="muted small">Source times. Hover or focus a bar for its value.</p>{chart}<p class="small">{peak_note}</p></div>
+<section id="trading-day"><div class="wrap">
+<div class="sec-head"><div class="kicker">Source data</div><h2 class="title">The real trading day</h2>
+<p class="sub">Real order lines per 15 minutes on 9 Dec 2011 (source times). Hover or focus a bar for its value.</p></div>
+<div class="card reveal">{chart}<p class="note">{peak_note}</p></div>
+</div></section>
 
-<h2>Live API responses</h2>
-<p class="muted">Captured from the running FastAPI service when this report was generated.</p>
-<div class="card">{api_blocks}</div>
+<section id="api"><div class="wrap">
+<div class="sec-head"><div class="kicker">Serving</div><h2 class="title">Live API responses</h2>
+<p class="sub">Captured from the running FastAPI service when this report was generated.</p></div>
+<div class="api-grid reveal">{api_blocks}</div>
+</div></section>
 
-<h2>What is real, what is modelled</h2>
+<section id="data"><div class="wrap">
+<div class="sec-head"><div class="kicker">Transparency</div><h2 class="title">What is real, what is modelled</h2></div>
 <div class="grid2">
-<div class="card callout good"><h3>Real (from the source data)</h3><ul class="tight">
+<div class="card callout good reveal"><h3>Real (from the source data)</h3><ul class="tight">
 <li>Every order line: invoice, product, quantity, minute-level timestamp, customer, country</li>
 <li>Cancellations, replayed as returns that put stock back</li>
 <li>Data-quality problems: the 80,995-unit error, {guests} guest lines with no customer id, non-product codes (postage, manual)</li>
 <li>Each product's 28-day demand history, used for reorder maths</li></ul></div>
-<div class="card callout"><h3>Modelled or injected (labelled)</h3><ul class="tight">
+<div class="card callout info reveal"><h3>Modelled or injected (labelled)</h3><ul class="tight">
 <li><strong>Warehouse</strong>: the retailer shipped from one site, so customers are routed to a regional centre (UK / EU / Nordic) by country</li>
 <li><strong>Opening stock</strong>: stock levels aren't public. Each position starts with the day's demand plus 0.5–60 days of cover, based on real history</li>
 <li><strong>Fulfilment delay</strong>: 10–90s after each order</li>
 <li><strong>Faults</strong>: 10 dropped fulfilments, 20 duplicate redeliveries, 10 malformed or invalid events, each with a known expected outcome</li></ul></div>
 </div>
+</div></section>
+</main>
 
-<footer>Data: {citation} Licensed CC BY 4.0 — <a href="{source_url}">{source_url}</a>.
-This report is generated by <span class="mono">scripts/generate_report.py</span> and needs no network access to view.</footer>
-</main><div id="tip" role="tooltip"></div><script>{js}</script></body></html>
+<footer class="foot"><div class="wrap">Data: {citation} Licensed CC BY 4.0 — <a href="{source_url}">{source_url}</a>.
+This report is generated by <code class="path">scripts/generate_report.py</code> and needs no network access to view.</div></footer>
+<div id="tip" role="tooltip"></div><script>{js}</script></body></html>
 """
 
 

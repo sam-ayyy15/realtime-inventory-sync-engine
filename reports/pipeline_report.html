@@ -1,155 +1,347 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Inventory Sync Pipeline — Run Report</title><style>
-:root{color-scheme:light;--page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink2:#666666;--grid:#e7e7e7;--axis:#c2c2c2;
---border:rgba(11,11,11,.10);--series:#257de0;--good:#0aac23;--good-ink:#006c10;--warning:#fbb315;--critical:#dc3c3d;--code:#f3f3f3}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
---grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--series:#338ced;--good-ink:#53c556;--code:#222}}
-*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1120px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:28px;margin:0 0 4px}h2{font-size:20px;margin:40px 0 4px}h3{font-size:16px;margin:0 0 6px}
-p{margin:6px 0}.lede{color:var(--ink2);max-width:780px}.muted{color:var(--ink2)}.small{font-size:12px}
-.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-top:14px}
-.meta{display:flex;gap:18px;flex-wrap:wrap;color:var(--ink2);font-size:13px;margin-top:8px}
-.verdict{display:flex;align-items:center;gap:14px;border-radius:12px;padding:16px 20px;margin-top:20px;font-size:18px;font-weight:600;border:1px solid var(--border);background:var(--surface)}
-.verdict .icon{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;color:#fff;font-size:18px}
-.verdict.ok .icon{background:var(--good)}.verdict.bad .icon{background:var(--critical)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}
-.tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
-.tile .v{font-size:28px;font-weight:650;line-height:1.1}.tile .l{color:var(--ink2);font-size:13px;margin-top:4px}
-.flow{display:flex;align-items:stretch;gap:6px;overflow-x:auto;padding:4px 0}
-.stage{flex:1 1 0;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px}
-.stage-name{font-weight:650;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
-.stage-num{font-size:15px;font-weight:600;margin:6px 0}.arrow{align-self:center;color:var(--ink2);font-size:20px}
-table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;color:var(--ink2);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
-th,td{padding:9px 10px;border-bottom:1px solid var(--grid);vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums}
-.badge{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--border)}
-.badge.good{color:var(--good-ink)}.badge.good span{color:var(--good)}.badge.critical{color:var(--critical)}
-.badge.warning span{color:var(--warning)}.badge.neutral{color:var(--ink2)}
-.story{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media (max-width:820px){.story{grid-template-columns:1fr}}
-.callout{border-left:4px solid var(--critical);padding-left:14px}.callout.good{border-left-color:var(--good)}
-.bignum{font-size:40px;font-weight:700;line-height:1}
-.chart{width:100%;height:auto;display:block}.chart .grid{stroke:var(--grid);stroke-width:1}.chart .axis{stroke:var(--axis);stroke-width:1}
-.chart .tick{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}.chart .mark{fill:var(--series)}
-.chart .hit{fill:transparent}.chart .bar:hover .mark,.chart .bar:focus .mark{opacity:.75}.chart .bar:focus{outline:none}
-#tip{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.12);display:none}
-#tip strong{display:block;font-size:15px}
-.tableview{margin-top:8px;font-size:13px}.tableview summary{cursor:pointer;color:var(--ink2)}
-.api{margin-top:12px}.api-req{display:flex;gap:8px;align-items:center}.method{font-weight:700;font-size:12px;color:var(--ink2)}
-.api-status{margin-left:auto;font-weight:700;font-size:12px;padding:1px 8px;border-radius:6px;border:1px solid var(--border)}
-.api-status.ok{color:var(--good-ink)}.api-status.bad{color:var(--critical)}
-pre{background:var(--code);border-radius:8px;padding:12px;overflow:auto;font-size:12.5px;max-height:320px;margin:6px 0 0}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media (max-width:820px){.grid2{grid-template-columns:1fr}}
-ul.tight{margin:6px 0;padding-left:18px}ul.tight li{margin:3px 0}
-footer{margin-top:40px;color:var(--ink2);font-size:13px}
-a{color:var(--series)}
+<meta name="color-scheme" content="light dark">
+<title>Inventory Sync Pipeline — Run Report</title><script>document.documentElement.classList.add('js');try{var t=localStorage.getItem('report-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script><style>
+:root{color-scheme:light;--bg:#f6f8fb;--bg-2:#edf1f7;--surface:#ffffff;--surface-2:#f8fafc;--ink:#0f172a;--ink-2:#475569;--ink-3:#64748b;--border:#e2e8f0;--border-2:#cbd5e1;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);--good:#16a34a;--good-ink:#15803d;--good-soft:rgba(22,163,74,.11);--warn:#d97706;--warn-ink:#b45309;--warn-soft:rgba(217,119,6,.12);--bad:#dc2626;--bad-ink:#b91c1c;--bad-soft:rgba(220,38,38,.09);--grid:#e8edf3;--axis:#cbd5e1;--shadow:0 1px 2px rgba(15,23,42,.04),0 10px 30px -18px rgba(15,23,42,.18);--sans:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;
+--mono:ui-monospace,"Cascadia Code","JetBrains Mono",Consolas,Menlo,monospace;--r:16px;--ease:cubic-bezier(.2,.7,.2,1)}
+:root[data-theme=dark]{color-scheme:dark;--bg:#080c16;--bg-2:#121a2b;--surface:#0e1525;--surface-2:#131c2f;--ink:#e6eaf2;--ink-2:#a8b2c4;--ink-3:#8a95ab;--border:#1e293d;--border-2:#2c3a55;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.13);--good:#22c55e;--good-ink:#4ade80;--good-soft:rgba(34,197,94,.13);--warn:#f59e0b;--warn-ink:#fbbf24;--warn-soft:rgba(245,158,11,.13);--bad:#f87171;--bad-ink:#fca5a5;--bad-soft:rgba(248,113,113,.12);--grid:#1b2538;--axis:#334155;--shadow:0 1px 2px rgba(0,0,0,.3),0 14px 34px -18px rgba(0,0,0,.7)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#080c16;--bg-2:#121a2b;--surface:#0e1525;--surface-2:#131c2f;--ink:#e6eaf2;--ink-2:#a8b2c4;--ink-3:#8a95ab;--border:#1e293d;--border-2:#2c3a55;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.13);--good:#22c55e;--good-ink:#4ade80;--good-soft:rgba(34,197,94,.13);--warn:#f59e0b;--warn-ink:#fbbf24;--warn-soft:rgba(245,158,11,.13);--bad:#f87171;--bad-ink:#fca5a5;--bad-soft:rgba(248,113,113,.12);--grid:#1b2538;--axis:#334155;--shadow:0 1px 2px rgba(0,0,0,.3),0 14px 34px -18px rgba(0,0,0,.7)}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;transition:background .3s,color .3s}
+.wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:16px;top:12px;z-index:100;background:var(--surface);padding:8px 14px;border-radius:8px}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:var(--mono);font-size:.88em}.muted{color:var(--ink-3)}.small{font-size:13px}.nowrap{white-space:nowrap}
+code.path{font-family:var(--mono);font-size:.85em;background:var(--bg-2);padding:2px 7px;border-radius:6px}
+
+.nav{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 80%,transparent);backdrop-filter:saturate(1.5) blur(14px);
+-webkit-backdrop-filter:saturate(1.5) blur(14px);border-bottom:1px solid var(--border)}
+.nav .wrap{display:flex;align-items:center;gap:18px;height:62px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--ink);white-space:nowrap;letter-spacing:-.01em}
+.brand:hover{text-decoration:none}.brand .muted{font-weight:500}
+.brand-mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;
+background:linear-gradient(135deg,#2563eb,#7c3aed);box-shadow:0 4px 14px -4px rgba(37,99,235,.6)}
+.brand-mark .ico{width:17px;height:17px;stroke-width:2.2}
+.nav-links{display:flex;gap:2px;margin-left:auto}
+.nav-links a{color:var(--ink-2);font-size:14px;font-weight:500;padding:7px 11px;border-radius:9px;transition:color .2s,background .2s}
+.nav-links a:hover{color:var(--ink);background:var(--bg-2);text-decoration:none}
+.nav-links a.active{color:var(--accent);background:var(--accent-soft)}
+.theme-btn{display:none;width:40px;height:40px;place-items:center;border-radius:11px;border:1px solid var(--border);background:var(--surface);
+color:var(--ink-2);cursor:pointer;transition:color .2s,border-color .2s,transform .2s}
+.js .theme-btn{display:grid}.theme-btn:hover{color:var(--ink);border-color:var(--border-2)}.theme-btn:active{transform:scale(.94)}
+.theme-btn .sun,[data-theme=dark] .theme-btn .moon{display:none}[data-theme=dark] .theme-btn .sun{display:block}
+@media (max-width:900px){.nav-links{display:none}.theme-btn{margin-left:auto}}
+
+.hero{position:relative;padding:60px 0 8px;isolation:isolate}
+.hero::before{content:"";position:absolute;inset:-80px 0 auto;height:560px;z-index:-1;pointer-events:none;
+background:radial-gradient(560px 280px at 18% 30%,var(--accent-soft),transparent 70%),radial-gradient(520px 260px at 88% 18%,var(--good-soft),transparent 70%)}
+.hero::after{content:"";position:absolute;inset:-80px 0 auto;height:560px;z-index:-1;pointer-events:none;opacity:.5;
+background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:44px 44px;
+-webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 20%,#000,transparent 75%);mask-image:radial-gradient(ellipse 70% 60% at 50% 20%,#000,transparent 75%)}
+.hero-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:36px;align-items:center}
+.hero-grid>*,.story>*,.grid2>*,.tiles>*{min-width:0}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:5px 13px;border-radius:999px}
+.live-dot{position:relative;width:7px;height:7px;border-radius:50%;background:currentColor}
+.live-dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;animation:ping 2.2s var(--ease) infinite}
+@keyframes ping{0%{transform:scale(1);opacity:.6}80%,100%{transform:scale(2.8);opacity:0}}
+h1{text-wrap:balance;font-size:clamp(32px,4.4vw,46px);line-height:1.08;letter-spacing:-.03em;margin:16px 0 14px;font-weight:800}
+h1 .grad{background:linear-gradient(90deg,var(--accent),#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--ink-2);font-size:17px;max-width:620px;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.chip{font-size:13px;color:var(--ink-2);background:var(--surface);border:1px solid var(--border);padding:4px 11px;border-radius:999px}
+.verdict{background:var(--surface);border:1px solid var(--border);border-radius:22px;padding:26px;display:flex;align-items:center;gap:22px;box-shadow:var(--shadow)}
+.ring{position:relative;width:124px;height:124px;flex:none}
+.ring svg{display:block;transform:rotate(-90deg)}.ring .track{stroke:var(--bg-2)}
+.ring .arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:var(--c);stroke-dashoffset:var(--off);transition:stroke-dashoffset 1.5s var(--ease) .25s}
+.verdict.bad .arc{stroke:var(--bad)}.js .verdict:not(.in) .arc{stroke-dashoffset:var(--c)}
+.ring-label{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.ring-label b{display:block;font-size:30px;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.ring-label span{font-size:12px;color:var(--ink-3)}
+.verdict h2{font-size:21px;line-height:1.25;margin:10px 0 6px;letter-spacing:-.015em}.verdict p{margin:0;color:var(--ink-2);font-size:14px}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;padding:3px 11px 3px 8px;border-radius:999px}
+.status .ico{width:15px;height:15px;stroke-width:2.6}.status.ok{color:var(--good-ink);background:var(--good-soft)}.status.bad{color:var(--bad-ink);background:var(--bad-soft)}
+
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin-top:36px}
+@media (max-width:1080px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:620px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px 16px 18px;box-shadow:var(--shadow);transition:border-color .25s,box-shadow .25s}
+.tile:hover{border-color:var(--border-2)}
+.ico-wrap{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);margin-bottom:14px}
+.tile .v{font-size:30px;font-weight:750;letter-spacing:-.025em;line-height:1.05;font-variant-numeric:tabular-nums}
+.tile .l{font-size:13px;color:var(--ink-3);margin-top:6px;line-height:1.4}
+
+section{padding:56px 0 0}
+.sec-head{margin-bottom:20px}
+.kicker{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+h2.title{font-size:clamp(23px,2.6vw,28px);letter-spacing:-.02em;margin:6px 0 6px;line-height:1.2}
+.sub{color:var(--ink-2);margin:0;max-width:780px;font-size:15.5px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:22px;box-shadow:var(--shadow)}
+h3{font-size:17px;margin:0 0 6px;letter-spacing:-.01em}
+.card>p{margin:4px 0 14px}
+
+.flow{display:flex;align-items:stretch}
+.stage{flex:1 1 0;min-width:0;background:var(--surface-2);border:1px solid var(--border);border-radius:13px;padding:14px;
+animation:glow 3.6s var(--ease) infinite;animation-delay:calc(var(--i) * .6s)}
+@keyframes glow{0%{border-color:var(--border);box-shadow:0 0 0 0 transparent}8%{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+26%,100%{border-color:var(--border);box-shadow:0 0 0 0 transparent}}
+.stage-top{display:flex;align-items:center;gap:8px;color:var(--accent);margin-bottom:10px}
+.stage-name{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2)}
+.stage-n{margin-left:auto;font:600 11px var(--mono);color:var(--ink-3)}
+.stage-num{font-size:15px;font-weight:650;line-height:1.4;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.stage-desc{font-size:12.5px;color:var(--ink-3);line-height:1.45}
+.stage-tag{display:inline-block;margin-top:10px;font-size:12px;font-weight:650;color:var(--bad-ink);background:var(--bad-soft);border-radius:7px;padding:2px 8px}
+.link{flex:0 0 28px;align-self:center;height:2px;position:relative;container-type:inline-size;
+background:repeating-linear-gradient(90deg,var(--border-2) 0 4px,transparent 4px 8px)}
+.packet{position:absolute;top:-3px;left:0;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent);opacity:0;
+animation:packet 3.6s linear infinite;animation-delay:calc(var(--i) * .6s + .3s)}
+@keyframes packet{0%{transform:translateX(0);opacity:0}2%{opacity:1}13%{opacity:1}16%,100%{transform:translateX(calc(100cqw - 8px));opacity:0}}
+@media (max-width:900px){.flow{flex-direction:column}.link{flex-basis:22px;width:2px;height:22px;
+background:repeating-linear-gradient(180deg,var(--border-2) 0 4px,transparent 4px 8px)}.packet{display:none}}
+
+.checks{list-style:none;margin:0;padding:0}
+.checks-head,.check{display:grid;grid-template-columns:40px minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.checks-head{padding:0 18px 12px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)}
+.check{padding:16px 18px;border-top:1px solid var(--border);border-radius:12px;transition:background .2s}
+.check:hover{background:var(--surface-2)}
+.check-icon{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--good-soft);color:var(--good)}
+.check-icon .ico{width:17px;height:17px;stroke-width:2.6}.check-icon path{stroke-dasharray:32;stroke-dashoffset:0;
+transition:stroke-dashoffset .5s var(--ease) calc(var(--i) * 70ms + .35s)}
+.check.fail .check-icon{background:var(--bad-soft);color:var(--bad)}
+.check-name{font-weight:650;line-height:1.45}.check-why{color:var(--ink-3);font-size:14px;margin-top:3px;line-height:1.5}
+.pill{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;margin-left:8px;vertical-align:1px}
+.pill.ok{color:var(--good-ink);background:var(--good-soft)}.pill.bad{color:var(--bad-ink);background:var(--bad-soft)}
+.check-val .k{display:none}.check-val .v{font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.check-val.actual .v{color:var(--ink);font-weight:600}
+@media (max-width:820px){.checks-head{display:none}.check{grid-template-columns:32px minmax(0,1fr);gap:6px 14px;padding:16px 8px}
+.check-val{grid-column:2}.check-val .k{display:inline;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-right:8px}}
+
+.story{display:grid;grid-template-columns:1fr 1.25fr;gap:16px;margin-bottom:16px}
+.callout{position:relative;overflow:hidden}
+.callout::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--bad)}.callout.good::before{background:var(--good)}.callout.info::before{background:var(--accent)}
+.bignum{font-size:clamp(44px,6vw,64px);font-weight:800;letter-spacing:-.04em;line-height:1;color:var(--bad);font-variant-numeric:tabular-nums;margin:12px 0 8px}
+.minibar{display:inline-block;width:70px;height:6px;border-radius:99px;background:var(--bg-2);overflow:hidden;vertical-align:middle;margin-right:10px}
+.minibar i{display:block;height:100%;border-radius:inherit;background:var(--bad);transform-origin:left;transform:scaleX(var(--w));transition:transform .9s var(--ease) .3s}
+
+.table-wrap{overflow-x:auto;margin:0 -4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);padding:0 12px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:12px;border-bottom:1px solid var(--border);vertical-align:top}tbody tr:last-child td{border-bottom:0}
+tbody tr{transition:background .2s}tbody tr:hover{background:var(--surface-2)}
+.num{text-align:right;font-variant-numeric:tabular-nums}.sub-id{font-family:var(--mono);font-size:12px;color:var(--ink-3);margin-top:2px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:2px 10px;border-radius:999px;white-space:nowrap}
+.badge.good{color:var(--good-ink);background:var(--good-soft)}.badge.critical{color:var(--bad-ink);background:var(--bad-soft)}
+.badge.warning{color:var(--warn-ink);background:var(--warn-soft)}.badge.neutral{color:var(--ink-2);background:var(--bg-2)}
+.summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 16px;color:var(--ink-2)}
+
+.chart{width:100%;height:auto;display:block;margin-top:8px}.chart .grid{stroke:var(--grid);stroke-width:1}.chart .axis{stroke:var(--axis);stroke-width:1}
+.chart .tick{fill:var(--ink-3);font-size:11px;font-family:var(--sans);font-variant-numeric:tabular-nums}
+.chart .mark{fill:var(--accent);transform-box:fill-box;transform-origin:50% 100%;transition:transform .7s var(--ease) calc(var(--i) * 16ms),opacity .2s}
+.chart .hit{fill:transparent}.chart .bar{cursor:pointer}.chart .bar:hover .mark,.chart .bar:focus .mark{opacity:.65}.chart .bar:focus{outline:none}
+#tip{position:fixed;z-index:60;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:9px;padding:7px 11px;font-size:13px;
+box-shadow:0 8px 24px rgba(0,0,0,.2);display:none}#tip strong{display:block;font-size:15px}
+.tableview{margin-top:10px;font-size:13px}.tableview summary{cursor:pointer;color:var(--ink-3)}.tableview table{margin-top:8px;max-width:360px}
+.note{margin:12px 0 0;font-size:14px;color:var(--ink-2)}
+
+.api-grid{display:grid;gap:14px}
+.api{border:1px solid var(--border);border-radius:13px;overflow:hidden;background:var(--surface)}
+.api-req{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--border)}
+.method{font:700 11.5px var(--mono);color:var(--good-ink);background:var(--good-soft);padding:2px 8px;border-radius:6px}
+.api-status{margin-left:auto;font:700 12px var(--mono);padding:2px 9px;border-radius:6px}
+.api-status.ok{color:var(--good-ink);background:var(--good-soft)}.api-status.bad{color:var(--bad-ink);background:var(--bad-soft)}
+pre{margin:0;background:#0b1222;color:#dbe3f0;padding:16px 18px;font:13px/1.65 var(--mono);overflow:auto;max-height:300px}
+.j-k{color:#7dd3fc}.j-s{color:#86efac}.j-n{color:#fcd34d}.j-b{color:#f0abfc}
+
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ul.tight{margin:8px 0 0;padding-left:20px;color:var(--ink-2)}ul.tight li{margin:6px 0}ul.tight strong{color:var(--ink)}
+.foot{margin-top:64px;padding:28px 0 52px;border-top:1px solid var(--border);color:var(--ink-3);font-size:13px;overflow-wrap:anywhere}
+@media (max-width:900px){.hero-grid,.story,.grid2{grid-template-columns:1fr}.hero{padding-top:40px}}
+@media (max-width:520px){.wrap{padding:0 16px}.verdict{flex-direction:column;text-align:center}.card{padding:18px}}
+
+.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .7s var(--ease),transform .7s var(--ease)}
+.js .reveal.in{opacity:1;transform:none}
+.js .tiles.reveal,.js .checks.reveal{opacity:1;transform:none}
+.js .tiles .tile,.js .checks .check{opacity:0;transform:translateY(14px)}
+.js .tiles .tile{transition:opacity .6s var(--ease) calc(var(--i) * 70ms),transform .6s var(--ease) calc(var(--i) * 70ms),border-color .25s}
+.js .checks .check{transition:opacity .5s var(--ease) calc(var(--i) * 70ms),transform .5s var(--ease) calc(var(--i) * 70ms),background .2s}
+.js .tiles.in .tile,.js .checks.in .check{opacity:1;transform:none}
+.js .checks:not(.in) .check-icon path{stroke-dashoffset:32}
+.js .reveal:not(.in) .minibar i{transform:scaleX(0)}
+.js .reveal:not(.in) .chart .mark{transform:scaleY(0)}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}
+html{scroll-behavior:auto}.packet{display:none}}
+@media print{.nav,.theme-btn,#tip,.hero::after{display:none}*{animation:none!important;transition:none!important}
+body{background:#fff}.card,.tile,.verdict{box-shadow:none}section{break-inside:avoid-page}}
 </style></head>
-<body><main>
-<h1>Real-Time Inventory Sync Engine — Run Report</h1>
-<p class="lede">A real online retailer's trading day (<strong>09 December 2011</strong>, UCI Online Retail II) was replayed through the
-live pipeline: Kafka → validation &amp; dedup → Spark Structured Streaming → Postgres → REST API. Every number below was read back
-from the running system and checked against outcomes written down <em>before</em> the run.</p>
-<div class="meta"><span>Generated 02 Dec 2026, 18:09 UTC</span><span>Run id <span class="mono">a99d61cb</span></span><span>Times shown are the original 2011 times (the replay shifts them to "now")</span></div>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<nav class="nav" aria-label="Report sections"><div class="wrap">
+<a class="brand" href="#overview"><span class="brand-mark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>Inventory Sync<span class="muted">· Run report</span></a>
+<div class="nav-links"><a href="#overview">Overview</a><a href="#pipeline">Pipeline</a><a href="#checks">Checks</a><a href="#caught">Caught</a>
+<a href="#reorder">Reorder</a><a href="#trading-day">Trading day</a><a href="#api">API</a><a href="#data">Data</a></div>
+<button class="theme-btn" id="theme" type="button" aria-label="Switch between light and dark theme"><svg class="ico moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ico sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></button>
+</div></nav>
 
-<div class="verdict ok"><span class="icon" aria-hidden="true">✓</span>All 10 correctness checks passed</div>
-
-<div class="tiles">
-<div class="tile"><div class="v">1,618</div><div class="l">real order lines (44 invoices)</div></div>
-<div class="tile"><div class="v">1,612</div><div class="l">stock changes written to the hot tier</div></div>
-<div class="tile"><div class="v">1,192</div><div class="l">stock positions tracked (1,081 products)</div></div>
-<div class="tile"><div class="v">35s</div><div class="l">replay start → last hot-tier write (includes Spark start-up)</div></div>
-<div class="tile"><div class="v">12</div><div class="l">anomalies flagged (11 unfulfilled, 1 spike)</div></div>
-<div class="tile"><div class="v">154</div><div class="l">products flagged for reorder</div></div>
+<main id="main">
+<header class="hero" id="overview"><div class="wrap">
+<div class="hero-grid">
+<div class="reveal">
+<span class="eyebrow"><span class="live-dot" aria-hidden="true"></span>Replay of 09 December 2011</span>
+<h1>Real-Time Inventory <span class="grad">Sync Engine</span></h1>
+<p class="lede">A real online retailer's trading day (UCI Online Retail II) was streamed through the live pipeline: Kafka → validation &amp; dedup →
+Spark Structured Streaming → Postgres → REST API. Every number below was read back from the running system and checked against outcomes
+written down <em>before</em> the run.</p>
+<div class="chips"><span class="chip">Generated 02 Dec 2026, 18:31 UTC</span><span class="chip">Run <span class="mono">4483873f</span></span>
+<span class="chip">Times shown are the original 2011 times</span></div>
 </div>
+<div class="verdict ok reveal" role="status">
+<div class="ring" style="--c:326.73;--off:0.00">
+<svg viewBox="0 0 124 124" width="124" height="124" aria-hidden="true"><circle class="track" cx="62" cy="62" r="52" fill="none" stroke-width="10"/>
+<circle class="arc" cx="62" cy="62" r="52" fill="none" stroke-width="10"/></svg>
+<div class="ring-label"><div><b>10/10</b><span>checks</span></div></div></div>
+<div><span class="status ok"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>All checks passed</span><h2>All 10 correctness checks passed</h2>
+<p>Expected outcomes come from <code class="path">manifest.json</code>, written when the dataset was prepared.</p></div>
+</div>
+</div>
+<div class="tiles reveal"><div class='tile' style='--i:0'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></div><div class='v'><span data-count="1618" data-suffix="">1,618</span></div><div class='l'>real order lines (44 invoices)</div></div><div class='tile' style='--i:1'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div class='v'><span data-count="1612" data-suffix="">1,612</span></div><div class='l'>stock changes written to Postgres</div></div><div class='tile' style='--i:2'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></div><div class='v'><span data-count="1192" data-suffix="">1,192</span></div><div class='l'>stock positions tracked (1,081 products)</div></div><div class='tile' style='--i:3'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"/></svg></div><div class='v'><span data-count="34" data-suffix="s">34s</span></div><div class='l'>replay start to last write, incl. Spark start-up</div></div><div class='tile' style='--i:4'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/></svg></div><div class='v'><span data-count="12" data-suffix="">12</span></div><div class='l'>anomalies flagged (11 unfulfilled, 1 spike)</div></div><div class='tile' style='--i:5'><div class='ico-wrap'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 8H6M10 21h.01M18 21h.01"/></svg></div><div class='v'><span data-count="154" data-suffix="">154</span></div><div class='l'>products flagged for reorder</div></div></div>
+</div></header>
 
-<h2>How the data flowed</h2>
-<p class="muted">Counts are for this run only.</p>
-<div class="card"><div class="flow"><div class='stage'><div class='stage-name'>Source</div><div class='stage-num'>1,618 orders<br>1,614 stock changes</div><div class='muted small'>Real UCI transactions + 30 injected faults</div></div><div class="arrow" aria-hidden="true">→</div><div class='stage'><div class='stage-name'>Kafka (Redpanda)</div><div class='stage-num'>4 topics</div><div class='muted small'>partitioned by warehouse_id</div></div><div class="arrow" aria-hidden="true">→</div><div class='stage'><div class='stage-name'>Validator</div><div class='stage-num'>1,612 passed<br>12 to DLQ · 20 dupes</div><div class='muted small'>Avro schema → business rules → Redis idempotency</div></div><div class="arrow" aria-hidden="true">→</div><div class='stage'><div class='stage-name'>Spark Streaming</div><div class='stage-num'>1,598 window rows<br>12 anomalies</div><div class='muted small'>upsert · 5-min windows · order↔fulfilment join</div></div><div class="arrow" aria-hidden="true">→</div><div class='stage'><div class='stage-name'>Postgres hot tier</div><div class='stage-num'>1,192 stock positions</div><div class='muted small'>idempotent upserts</div></div><div class="arrow" aria-hidden="true">→</div><div class='stage'><div class='stage-name'>FastAPI</div><div class='stage-num'>freshness-gated</div><div class='muted small'>availability · reorder</div></div></div></div>
+<section id="pipeline"><div class="wrap">
+<div class="sec-head"><div class="kicker">Pipeline</div><h2 class="title">How the data flowed</h2><p class="sub">Counts are for this run only.</p></div>
+<div class="card reveal"><div class='flow'><div class='stage' style='--i:0'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span class='stage-name'>Source</span><span class='stage-n'>01</span></div><div class='stage-num'>1,618 orders<br>1,614 stock changes</div><div class='stage-desc'>Real UCI transactions + 30 injected faults</div></div><div class='link' style='--i:0' aria-hidden='true'><span class='packet'></span></div><div class='stage' style='--i:1'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5zM2 13l10 5 10-5M2 18l10 5 10-5"/></svg><span class='stage-name'>Kafka</span><span class='stage-n'>02</span></div><div class='stage-num'>4 topics</div><div class='stage-desc'>Redpanda, partitioned by warehouse_id</div></div><div class='link' style='--i:1' aria-hidden='true'><span class='packet'></span></div><div class='stage' style='--i:2'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM9 12l2 2 4-4"/></svg><span class='stage-name'>Validator</span><span class='stage-n'>03</span></div><div class='stage-num'>1,612 passed<br>20 duplicates dropped</div><div class='stage-desc'>Avro schema → business rules → Redis idempotency</div><span class='stage-tag'>12 → dead-letter queue</span></div><div class='link' style='--i:2' aria-hidden='true'><span class='packet'></span></div><div class='stage' style='--i:3'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg><span class='stage-name'>Spark</span><span class='stage-n'>04</span></div><div class='stage-num'>1,598 window rows<br>12 anomalies</div><div class='stage-desc'>upserts · 5-min windows · order↔fulfilment join</div></div><div class='link' style='--i:3' aria-hidden='true'><span class='packet'></span></div><div class='stage' style='--i:4'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span class='stage-name'>Postgres</span><span class='stage-n'>05</span></div><div class='stage-num'>1,192 stock positions</div><div class='stage-desc'>idempotent upserts</div></div><div class='link' style='--i:4' aria-hidden='true'><span class='packet'></span></div><div class='stage' style='--i:5'><div class='stage-top'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg><span class='stage-name'>FastAPI</span><span class='stage-n'>06</span></div><div class='stage-num'>freshness-gated</div><div class='stage-desc'>availability · reorder</div></div></div></div>
+</div></section>
 
-<h2>Correctness checks — expected vs. actual</h2>
-<p class="muted">Expected values come from <span class="mono">sample_data/real/manifest.json</span>, written when the dataset was prepared.</p>
-<div class="card"><table><thead><tr><th style="width:90px">Result</th><th style="width:42%">Check</th><th>Expected</th><th>Actual</th></tr></thead><tbody><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Every valid real event reached the hot tier exactly once</strong><div class='muted'>No event lost, none double-written - across Kafka, the validator and Spark&#x27;s at-least-once micro-batches.</div></td><td>1,612 rows</td><td>1,612 rows, max copies per key = 1</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Duplicate redeliveries were dropped (idempotency)</strong><div class='muted'>20 fulfilment events were re-sent verbatim, like a producer retry after a network blip.</div></td><td>20 dropped, each key stored once</td><td>20 dropped, each key stored once</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Bad events were quarantined in the dead-letter queue, not crashed on</strong><div class='muted'>Malformed JSON, schema violations, rule violations and future-dated events each land in the DLQ with a reason.</div></td><td>event_timestamp_too_far_in_future: 2, invalid_json: 3, quantity_out_of_range: 2, schema_validation_failed: 2, unknown_event_type: 2, zero_quantity: 1</td><td>event_timestamp_too_far_in_future: 2, invalid_json: 3, quantity_out_of_range: 2, schema_validation_failed: 2, unknown_event_type: 2, zero_quantity: 1</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>The real 80,995-unit data-entry error was caught</strong><div class='muted'>Invoice 581483 (and its cancellation) are genuine errors in the source data. They must never touch stock.</div></td><td>both events in DLQ, neither in hot tier</td><td>2 of 2 in DLQ, 0 in hot tier</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Unfulfilled orders were detected by the stream join - no misses, no false alarms</strong><div class='muted'>10 fulfilments were deliberately never sent (simulated warehouse outage) and 1 was rejected as bad data.</div></td><td>11 orders flagged</td><td>11 correctly flagged, 0 missed, 0 false alarms</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Volume spikes matched a batch recomputation of the same rule</strong><div class='muted'>5-minute tumbling windows recomputed offline over the source file must agree with Spark&#x27;s streaming windows.</div></td><td>WH-NORDIC/16008</td><td>WH-NORDIC/16008</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Streaming stock levels reconcile with an independent batch recount</strong><div class='muted'>Opening snapshot + every valid delta, summed offline, must equal what the streaming job wrote - for every warehouse/product.</div></td><td>1,192 of 1,192 pairs match</td><td>1,192 of 1,192 pairs match</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>No warehouse shows negative stock</strong><div class='muted'>Negative on-hand stock means an oversell or a double-counted sale.</div></td><td>0 pairs below zero</td><td>0 pairs below zero</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>The serving API passed its own freshness gate</strong><div class='muted'>The API refuses to answer (HTTP 503) if the hot tier hasn&#x27;t been written to in 120s - stale stock is worse than none.</div></td><td>is_fresh = true</td><td>is_fresh = true (14s old)</td></tr><tr><td><span class="badge good"><span aria-hidden="true">✓</span> Pass</span></td><td><strong>Automated test suite passed</strong><div class='muted'>Unit tests for validation rules, idempotency, Spark delta maths, API rules and failure handling.</div></td><td>all pass</td><td>65 passed, 2 warnings in 0.87s</td></tr></tbody></table></div>
+<section id="checks"><div class="wrap">
+<div class="sec-head"><div class="kicker">Correctness</div><h2 class="title">Expected vs. actual</h2>
+<p class="sub">Each check compares what the running system did with the outcome recorded in <code class="path">sample_data/real/manifest.json</code>.</p></div>
+<div class="card"><div class="checks-head" aria-hidden="true"><span></span><span>Check</span><span>Expected</span><span>Actual</span></div>
+<ol class="checks reveal"><li class='check pass' style='--i:0'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Every valid real event reached the hot tier exactly once<span class='pill ok'>Pass</span></div><div class='check-why'>No event lost, none double-written - across Kafka, the validator and Spark&#x27;s at-least-once micro-batches.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>1,612 rows</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>1,612 rows, max copies per key = 1</span></div></li><li class='check pass' style='--i:1'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Duplicate redeliveries were dropped (idempotency)<span class='pill ok'>Pass</span></div><div class='check-why'>20 fulfilment events were re-sent verbatim, like a producer retry after a network blip.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>20 dropped, each key stored once</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>20 dropped, each key stored once</span></div></li><li class='check pass' style='--i:2'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Bad events were quarantined in the dead-letter queue, not crashed on<span class='pill ok'>Pass</span></div><div class='check-why'>Malformed JSON, schema violations, rule violations and future-dated events each land in the DLQ with a reason.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>event_timestamp_too_far_in_future: 2, invalid_json: 3, quantity_out_of_range: 2, schema_validation_failed: 2, unknown_event_type: 2, zero_quantity: 1</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>event_timestamp_too_far_in_future: 2, invalid_json: 3, quantity_out_of_range: 2, schema_validation_failed: 2, unknown_event_type: 2, zero_quantity: 1</span></div></li><li class='check pass' style='--i:3'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>The real 80,995-unit data-entry error was caught<span class='pill ok'>Pass</span></div><div class='check-why'>Invoice 581483 (and its cancellation) are genuine errors in the source data. They must never touch stock.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>both events in DLQ, neither in hot tier</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>2 of 2 in DLQ, 0 in hot tier</span></div></li><li class='check pass' style='--i:4'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Unfulfilled orders were detected by the stream join - no misses, no false alarms<span class='pill ok'>Pass</span></div><div class='check-why'>10 fulfilments were deliberately never sent (simulated warehouse outage) and 1 was rejected as bad data.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>11 orders flagged</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>11 correctly flagged, 0 missed, 0 false alarms</span></div></li><li class='check pass' style='--i:5'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Volume spikes matched a batch recomputation of the same rule<span class='pill ok'>Pass</span></div><div class='check-why'>5-minute tumbling windows recomputed offline over the source file must agree with Spark&#x27;s streaming windows.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>WH-NORDIC/16008</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>WH-NORDIC/16008</span></div></li><li class='check pass' style='--i:6'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Streaming stock levels reconcile with an independent batch recount<span class='pill ok'>Pass</span></div><div class='check-why'>Opening snapshot + every valid delta, summed offline, must equal what the streaming job wrote - for every warehouse/product.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>1,192 of 1,192 pairs match</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>1,192 of 1,192 pairs match</span></div></li><li class='check pass' style='--i:7'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>No warehouse shows negative stock<span class='pill ok'>Pass</span></div><div class='check-why'>Negative on-hand stock means an oversell or a double-counted sale.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>0 pairs below zero</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>0 pairs below zero</span></div></li><li class='check pass' style='--i:8'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>The serving API passed its own freshness gate<span class='pill ok'>Pass</span></div><div class='check-why'>The API refuses to answer (HTTP 503) if the hot tier hasn&#x27;t been written to in 120s - stale stock is worse than none.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>is_fresh = true</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>is_fresh = true (14s old)</span></div></li><li class='check pass' style='--i:9'><span class='check-icon'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div><div class='check-name'>Automated test suite passed<span class='pill ok'>Pass</span></div><div class='check-why'>Unit tests for validation rules, idempotency, Spark delta maths, API rules and failure handling.</div></div><div class='check-val'><span class='k'>Expected</span><span class='v'>all pass</span></div><div class='check-val actual'><span class='k'>Actual</span><span class='v'>65 passed, 2 warnings in 0.93s</span></div></li></ol></div>
+</div></section>
 
-<h2>What the pipeline caught</h2>
+<section id="caught"><div class="wrap">
+<div class="sec-head"><div class="kicker">Data quality</div><h2 class="title">What the pipeline caught</h2>
+<p class="sub">Bad data is set aside with a reason instead of crashing the pipeline or corrupting stock.</p></div>
 <div class="story">
-<div class="card callout"><h3>A real 80,995-unit order</h3>
-<div class="bignum">80,995</div><p class="muted">units of “Paper Craft , Little Birdie” — invoice 581483 at 09:15 on 9 Dec 2011, cancelled 12 minutes later.</p>
+<div class="card callout reveal"><h3>A real 80,995-unit order</h3>
+<div class="bignum"><span data-count="80995" data-suffix="">80,995</span></div><p class="muted">units of “Paper Craft , Little Birdie”, invoice 581483 at 09:15 on 9 Dec 2011, cancelled 12 minutes later.</p>
 <p>This is a genuine data-entry error in the source data. Accepted blindly, it would have wiped out the stock figure for this product and made
 it look out of stock across the site. The validator's quantity rule (±1,000 per event) sent both the order's fulfilment and its
 cancellation to the dead-letter queue. Stock was never touched, and the order was flagged for human review as unfulfilled.</p></div>
-<div class="card"><h3>Dead-letter queue — quarantined, not crashed</h3>
-<table><thead><tr><th>Reason</th><th class="num">Events</th><th>Example</th></tr></thead><tbody><tr><td class='mono'>invalid_json</td><td class='num'>3</td><td>raw bytes: &#x27;{&quot;warehouse_id&quot;: &quot;WH-UK&quot;, &quot;product_id&quot;&#x27;</td></tr><tr><td class='mono'>quantity_out_of_range</td><td class='num'>2</td><td>REAL: sale of 80,995 × Paper Craft , Little Birdie (limit is ±1,000)</td></tr><tr><td class='mono'>schema_validation_failed</td><td class='num'>2</td><td>missing field: warehouse_id</td></tr><tr><td class='mono'>unknown_event_type</td><td class='num'>2</td><td>event_type=transfer, delta=-36, ts=2026-12-02T13:54</td></tr><tr><td class='mono'>event_timestamp_too_far_in_future</td><td class='num'>2</td><td>event_type=sale, delta=-36, ts=2026-12-03T00:09</td></tr><tr><td class='mono'>zero_quantity</td><td class='num'>1</td><td>event_type=sale, delta=0, ts=2026-12-02T13:54</td></tr></tbody></table>
-<p class="small muted">The validator never stops on bad input. Each rejected event is kept with its reason so it can be fixed and replayed.</p></div>
+<div class="card reveal"><h3>Dead-letter queue</h3><p class="muted small">Quarantined, not crashed on. Each event keeps its reason so it can be fixed and replayed.</p>
+<div class="table-wrap"><table><thead><tr><th>Reason</th><th class="num">Events</th><th>Example</th></tr></thead><tbody><tr><td class='mono'>invalid_json</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:1.00'></i></span>3</td><td class='small'>raw bytes: &#x27;{&quot;warehouse_id&quot;: &quot;WH-UK&quot;, &quot;product_id&quot;&#x27;</td></tr><tr><td class='mono'>quantity_out_of_range</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:0.67'></i></span>2</td><td class='small'>REAL: sale of 80,995 × Paper Craft , Little Birdie (limit is ±1,000)</td></tr><tr><td class='mono'>schema_validation_failed</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:0.67'></i></span>2</td><td class='small'>missing field: warehouse_id</td></tr><tr><td class='mono'>unknown_event_type</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:0.67'></i></span>2</td><td class='small'>event_type=transfer, delta=-36, ts=2026-12-02T14:14</td></tr><tr><td class='mono'>event_timestamp_too_far_in_future</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:0.67'></i></span>2</td><td class='small'>event_type=sale, delta=-36, ts=2026-12-03T00:30</td></tr><tr><td class='mono'>zero_quantity</td><td class='num nowrap'><span class='minibar' aria-hidden='true'><i style='--w:0.33'></i></span>1</td><td class='small'>event_type=sale, delta=0, ts=2026-12-02T14:14</td></tr></tbody></table></div></div>
 </div>
-
-<div class="card"><h3>Orders the warehouse never fulfilled</h3>
-<p class="muted">Found by Spark's stream–stream join between <span class="mono">order.placed</span> and the fulfilment events. An order is flagged once the
+<div class="card reveal"><h3>Orders the warehouse never fulfilled</h3>
+<p class="muted">Found by Spark's stream–stream join between <code class="path">order.placed</code> and the fulfilment events. An order is flagged once the
 watermark proves no fulfilment can still arrive within the 2-minute grace window.</p>
-<table><thead><tr><th>Order line</th><th>Product</th><th>Warehouse</th><th class="num">Qty</th><th>Ordered</th><th>Why unfulfilled</th></tr></thead><tbody><tr><td class='mono'>INV581483-001</td><td>Paper Craft , Little Birdie<div class='muted mono'>23843</div></td><td>WH-UK</td><td class='num'>80,995</td><td>09:15</td><td>Fulfilment rejected by data-quality rules</td></tr><tr><td class='mono'>INV581492-647</td><td>Parisienne Jewellery Drawer<div class='muted mono'>23118</div></td><td>WH-UK</td><td class='num'>1</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-581</td><td>Children&#x27;s Apron Dolly Girl<div class='muted mono'>22899</div></td><td>WH-UK</td><td class='num'>2</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-238</td><td>Jumbo Bag Pink Vintage Paisley<div class='muted mono'>21929</div></td><td>WH-UK</td><td class='num'>1</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-489</td><td>Traditional Modelling Clay<div class='muted mono'>22560</div></td><td>WH-UK</td><td class='num'>5</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-382</td><td>French Enamel Water Basin<div class='muted mono'>85059</div></td><td>WH-UK</td><td class='num'>1</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-543</td><td>Set Of 3 Cake Tins Pantry Design<div class='muted mono'>22720</div></td><td>WH-UK</td><td class='num'>2</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-138</td><td>Rose Du Sud Cosmetics Bag<div class='muted mono'>21000</div></td><td>WH-UK</td><td class='num'>1</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581492-590</td><td>Yellow Giant Garden Thermometer<div class='muted mono'>22928</div></td><td>WH-UK</td><td class='num'>1</td><td>10:03</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581498-183</td><td>Vintage Doily Deluxe Sewing Kit<div class='muted mono'>23494</div></td><td>WH-UK</td><td class='num'>1</td><td>10:26</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr><tr><td class='mono'>INV581498-047</td><td>Jumbo Storage Bag Skulls<div class='muted mono'>21930</div></td><td>WH-UK</td><td class='num'>2</td><td>10:26</td><td>Simulated warehouse outage (fulfilment never sent)</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Order line</th><th>Product</th><th>Warehouse</th><th class="num">Qty</th><th>Ordered</th><th>Why unfulfilled</th></tr></thead>
+<tbody><tr><td class='mono'>INV581483-001</td><td>Paper Craft , Little Birdie<div class='sub-id'>23843</div></td><td>WH-UK</td><td class='num'>80,995</td><td class='mono'>09:15</td><td><span class='badge critical'>Fulfilment rejected by data-quality rules</span></td></tr><tr><td class='mono'>INV581492-382</td><td>French Enamel Water Basin<div class='sub-id'>85059</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-238</td><td>Jumbo Bag Pink Vintage Paisley<div class='sub-id'>21929</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-543</td><td>Set Of 3 Cake Tins Pantry Design<div class='sub-id'>22720</div></td><td>WH-UK</td><td class='num'>2</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-489</td><td>Traditional Modelling Clay<div class='sub-id'>22560</div></td><td>WH-UK</td><td class='num'>5</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-647</td><td>Parisienne Jewellery Drawer<div class='sub-id'>23118</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-138</td><td>Rose Du Sud Cosmetics Bag<div class='sub-id'>21000</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-590</td><td>Yellow Giant Garden Thermometer<div class='sub-id'>22928</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581492-581</td><td>Children&#x27;s Apron Dolly Girl<div class='sub-id'>22899</div></td><td>WH-UK</td><td class='num'>2</td><td class='mono'>10:03</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581498-183</td><td>Vintage Doily Deluxe Sewing Kit<div class='sub-id'>23494</div></td><td>WH-UK</td><td class='num'>1</td><td class='mono'>10:26</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr><tr><td class='mono'>INV581498-047</td><td>Jumbo Storage Bag Skulls<div class='sub-id'>21930</div></td><td>WH-UK</td><td class='num'>2</td><td class='mono'>10:26</td><td><span class='badge neutral'>Simulated warehouse outage (fulfilment never sent)</span></td></tr></tbody></table></div></div>
+</div></section>
 
-<h2>What the business gets: reorder recommendations</h2>
-<p class="muted">Served live by <span class="mono">GET /reorder-recommendations</span>. Stock is the streaming position; demand is each product's real
-28-day average. Reorder point = 7-day lead time + 3 days of safety stock.</p>
-<p>154 of 1,192 stock positions are at or below their reorder point: 75 critical (&lt;3 days left), 43 warning (&lt;7 days), 36 still above 7 days. The 12 most urgent are shown.</p>
-<div class="card"><table><thead><tr><th>Product</th><th>Warehouse</th><th class="num">On hand</th><th class="num">Units / day</th><th class="num">Days left</th><th>Risk</th><th class="num">Reorder qty</th></tr></thead><tbody><tr><td>Daisy Hair Comb<div class='muted mono'>90169</div></td><td>WH-UK</td><td class='num'>0</td><td class='num'>0.1</td><td class='num'>0.0</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>1</strong></td></tr><tr><td>Candle Holder Silver Madeline<div class='muted mono'>23037</div></td><td>WH-EU</td><td class='num'>0</td><td class='num'>1.7</td><td class='num'>0.0</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>17</strong></td></tr><tr><td>Toy Tidy Dolly Girl Design<div class='muted mono'>22664</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>4.0</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>38</strong></td></tr><tr><td>Set 2 Pantry Design Tea Towels<div class='muted mono'>22989</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>3.8</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>36</strong></td></tr><tr><td>Traditional Knitting Nancy<div class='muted mono'>22621</div></td><td>WH-EU</td><td class='num'>2</td><td class='num'>3.6</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>34</strong></td></tr><tr><td>Plasters In Tin Spaceboy<div class='muted mono'>22551</div></td><td>WH-UK</td><td class='num'>12</td><td class='num'>22.5</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>213</strong></td></tr><tr><td>Lunch Bag Vintage Leaf Design<div class='muted mono'>23208</div></td><td>WH-UK</td><td class='num'>13</td><td class='num'>25.6</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>243</strong></td></tr><tr><td>Squarecushion Cover Pink Union Jack<div class='muted mono'>22785</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>3.2</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>30</strong></td></tr><tr><td>Set Of 4 Pantry Jelly Moulds<div class='muted mono'>22993</div></td><td>WH-EU</td><td class='num'>2</td><td class='num'>3.4</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>32</strong></td></tr><tr><td>Feltcraft Hairband Pink And Purple<div class='muted mono'>22566</div></td><td>WH-UK</td><td class='num'>5</td><td class='num'>8.3</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>78</strong></td></tr><tr><td>Set 2 Tea Towels I Love London<div class='muted mono'>22900</div></td><td>WH-UK</td><td class='num'>6</td><td class='num'>10.7</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>101</strong></td></tr><tr><td>Small Heart Measuring Spoons<div class='muted mono'>22196</div></td><td>WH-UK</td><td class='num'>7</td><td class='num'>12.3</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>116</strong></td></tr></tbody></table></div>
+<section id="reorder"><div class="wrap">
+<div class="sec-head"><div class="kicker">Business output</div><h2 class="title">Reorder recommendations</h2>
+<p class="sub">Served live by <code class="path">GET /reorder-recommendations</code>. Stock is the streaming position; demand is each product's real
+28-day average. Reorder point = 7-day lead time + 3 days of safety stock.</p></div>
+<p class="summary"><strong>154</strong> of 1,192 stock positions are at or below their reorder point: <span class='badge critical'>75 critical</span> (&lt;3 days left), <span class='badge warning'>43 warning</span> (&lt;7 days), <span class='badge good'>36 ok</span> (above 7 days). The 12 most urgent are shown.</p>
+<div class="card reveal"><div class="table-wrap"><table><thead><tr><th>Product</th><th>Warehouse</th><th class="num">On hand</th><th class="num">Units / day</th>
+<th class="num">Days left</th><th>Risk</th><th class="num">Reorder qty</th></tr></thead><tbody><tr><td>Daisy Hair Comb<div class='sub-id'>90169</div></td><td>WH-UK</td><td class='num'>0</td><td class='num'>0.1</td><td class='num'>0.0</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>1</strong></td></tr><tr><td>Candle Holder Silver Madeline<div class='sub-id'>23037</div></td><td>WH-EU</td><td class='num'>0</td><td class='num'>1.7</td><td class='num'>0.0</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>17</strong></td></tr><tr><td>Toy Tidy Dolly Girl Design<div class='sub-id'>22664</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>4.0</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>38</strong></td></tr><tr><td>Set 2 Pantry Design Tea Towels<div class='sub-id'>22989</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>3.8</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>36</strong></td></tr><tr><td>Traditional Knitting Nancy<div class='sub-id'>22621</div></td><td>WH-EU</td><td class='num'>2</td><td class='num'>3.6</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>34</strong></td></tr><tr><td>Plasters In Tin Spaceboy<div class='sub-id'>22551</div></td><td>WH-UK</td><td class='num'>12</td><td class='num'>22.5</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>213</strong></td></tr><tr><td>Lunch Bag Vintage Leaf Design<div class='sub-id'>23208</div></td><td>WH-UK</td><td class='num'>13</td><td class='num'>25.6</td><td class='num'>0.5</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>243</strong></td></tr><tr><td>Squarecushion Cover Pink Union Jack<div class='sub-id'>22785</div></td><td>WH-UK</td><td class='num'>2</td><td class='num'>3.2</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>30</strong></td></tr><tr><td>Set Of 4 Pantry Jelly Moulds<div class='sub-id'>22993</div></td><td>WH-EU</td><td class='num'>2</td><td class='num'>3.4</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>32</strong></td></tr><tr><td>Feltcraft Hairband Pink And Purple<div class='sub-id'>22566</div></td><td>WH-UK</td><td class='num'>5</td><td class='num'>8.3</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>78</strong></td></tr><tr><td>Set 2 Tea Towels I Love London<div class='sub-id'>22900</div></td><td>WH-UK</td><td class='num'>6</td><td class='num'>10.7</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>101</strong></td></tr><tr><td>Small Heart Measuring Spoons<div class='sub-id'>22196</div></td><td>WH-UK</td><td class='num'>7</td><td class='num'>12.3</td><td class='num'>0.6</td><td><span class="badge critical"><span aria-hidden="true">●</span> Critical</span></td><td class='num'><strong>116</strong></td></tr></tbody></table></div></div>
+</div></section>
 
-<h2>The real trading day</h2>
-<div class="card"><h3>Real order lines per 15 minutes, 9 Dec 2011</h3><p class="muted small">Source times. Hover or focus a bar for its value.</p><svg viewBox="0 0 760 220" role="img" aria-label="Real order lines per 15 minutes, 9 Dec 2011" class="chart"><line x1="44" x2="752" y1="192.0" y2="192.0" class="grid"/><text x="38" y="196.0" class="tick" text-anchor="end">0</text><line x1="44" x2="752" y1="147.0" y2="147.0" class="grid"/><text x="38" y="151.0" class="tick" text-anchor="end">200</text><line x1="44" x2="752" y1="102.0" y2="102.0" class="grid"/><text x="38" y="106.0" class="tick" text-anchor="end">400</text><line x1="44" x2="752" y1="57.0" y2="57.0" class="grid"/><text x="38" y="61.0" class="tick" text-anchor="end">600</text><line x1="44" x2="752" y1="12.0" y2="12.0" class="grid"/><text x="38" y="16.0" class="tick" text-anchor="end">800</text><g class="bar" tabindex="0" data-label="08:30" data-value="19 order lines"><rect x="44.0" y="12" width="39.3" height="180" class="hit"/><path d="M51.7,192.0 L51.7,189.9 Q51.7,187.7 53.8,187.7 L73.5,187.7 Q75.7,187.7 75.7,189.9 L75.7,192.0 Z" class="mark"/></g><text x="63.7" y="212" class="tick" text-anchor="middle">08:30</text><g class="bar" tabindex="0" data-label="08:45" data-value="93 order lines"><rect x="83.3" y="12" width="39.3" height="180" class="hit"/><path d="M91.0,192.0 L91.0,175.1 Q91.0,171.1 95.0,171.1 L111.0,171.1 Q115.0,171.1 115.0,175.1 L115.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="09:00" data-value="32 order lines"><rect x="122.7" y="12" width="39.3" height="180" class="hit"/><path d="M130.3,192.0 L130.3,188.4 Q130.3,184.8 133.9,184.8 L150.7,184.8 Q154.3,184.8 154.3,188.4 L154.3,192.0 Z" class="mark"/></g><text x="142.3" y="212" class="tick" text-anchor="middle">09:00</text><g class="bar" tabindex="0" data-label="09:15" data-value="1 order lines"><rect x="162.0" y="12" width="39.3" height="180" class="hit"/><path d="M169.7,192.0 L169.7,191.9 Q169.7,191.8 169.8,191.8 L193.6,191.8 Q193.7,191.8 193.7,191.9 L193.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="09:30" data-value="20 order lines"><rect x="201.3" y="12" width="39.3" height="180" class="hit"/><path d="M209.0,192.0 L209.0,189.8 Q209.0,187.5 211.2,187.5 L230.8,187.5 Q233.0,187.5 233.0,189.8 L233.0,192.0 Z" class="mark"/></g><text x="221.0" y="212" class="tick" text-anchor="middle">09:30</text><g class="bar" tabindex="0" data-label="09:45" data-value="5 order lines"><rect x="240.7" y="12" width="39.3" height="180" class="hit"/><path d="M248.3,192.0 L248.3,191.4 Q248.3,190.9 248.9,190.9 L271.8,190.9 Q272.3,190.9 272.3,191.4 L272.3,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="10:00" data-value="764 order lines"><rect x="280.0" y="12" width="39.3" height="180" class="hit"/><path d="M287.7,192.0 L287.7,24.1 Q287.7,20.1 291.7,20.1 L307.7,20.1 Q311.7,20.1 311.7,24.1 L311.7,192.0 Z" class="mark"/></g><text x="299.7" y="212" class="tick" text-anchor="middle">10:00</text><g class="bar" tabindex="0" data-label="10:15" data-value="323 order lines"><rect x="319.3" y="12" width="39.3" height="180" class="hit"/><path d="M327.0,192.0 L327.0,123.3 Q327.0,119.3 331.0,119.3 L347.0,119.3 Q351.0,119.3 351.0,123.3 L351.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="10:30" data-value="0 order lines"><rect x="358.7" y="12" width="39.3" height="180" class="hit"/><path d="M366.3,192.0 L366.3,192.0 Q366.3,192.0 366.3,192.0 L390.3,192.0 Q390.3,192.0 390.3,192.0 L390.3,192.0 Z" class="mark"/></g><text x="378.3" y="212" class="tick" text-anchor="middle">10:30</text><g class="bar" tabindex="0" data-label="10:45" data-value="47 order lines"><rect x="398.0" y="12" width="39.3" height="180" class="hit"/><path d="M405.7,192.0 L405.7,185.4 Q405.7,181.4 409.7,181.4 L425.7,181.4 Q429.7,181.4 429.7,185.4 L429.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="11:00" data-value="0 order lines"><rect x="437.3" y="12" width="39.3" height="180" class="hit"/><path d="M445.0,192.0 L445.0,192.0 Q445.0,192.0 445.0,192.0 L469.0,192.0 Q469.0,192.0 469.0,192.0 L469.0,192.0 Z" class="mark"/></g><text x="457.0" y="212" class="tick" text-anchor="middle">11:00</text><g class="bar" tabindex="0" data-label="11:15" data-value="39 order lines"><rect x="476.7" y="12" width="39.3" height="180" class="hit"/><path d="M484.3,192.0 L484.3,187.2 Q484.3,183.2 488.3,183.2 L504.3,183.2 Q508.3,183.2 508.3,187.2 L508.3,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="11:30" data-value="74 order lines"><rect x="516.0" y="12" width="39.3" height="180" class="hit"/><path d="M523.7,192.0 L523.7,179.3 Q523.7,175.3 527.7,175.3 L543.7,175.3 Q547.7,175.3 547.7,179.3 L547.7,192.0 Z" class="mark"/></g><text x="535.7" y="212" class="tick" text-anchor="middle">11:30</text><g class="bar" tabindex="0" data-label="11:45" data-value="25 order lines"><rect x="555.3" y="12" width="39.3" height="180" class="hit"/><path d="M563.0,192.0 L563.0,189.2 Q563.0,186.4 565.8,186.4 L584.2,186.4 Q587.0,186.4 587.0,189.2 L587.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="12:00" data-value="36 order lines"><rect x="594.7" y="12" width="39.3" height="180" class="hit"/><path d="M602.3,192.0 L602.3,187.9 Q602.3,183.9 606.3,183.9 L622.3,183.9 Q626.3,183.9 626.3,187.9 L626.3,192.0 Z" class="mark"/></g><text x="614.3" y="212" class="tick" text-anchor="middle">12:00</text><g class="bar" tabindex="0" data-label="12:15" data-value="100 order lines"><rect x="634.0" y="12" width="39.3" height="180" class="hit"/><path d="M641.7,192.0 L641.7,173.5 Q641.7,169.5 645.7,169.5 L661.7,169.5 Q665.7,169.5 665.7,173.5 L665.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" data-label="12:30" data-value="21 order lines"><rect x="673.3" y="12" width="39.3" height="180" class="hit"/><path d="M681.0,192.0 L681.0,189.6 Q681.0,187.3 683.4,187.3 L702.6,187.3 Q705.0,187.3 705.0,189.6 L705.0,192.0 Z" class="mark"/></g><text x="693.0" y="212" class="tick" text-anchor="middle">12:30</text><g class="bar" tabindex="0" data-label="12:45" data-value="19 order lines"><rect x="712.7" y="12" width="39.3" height="180" class="hit"/><path d="M720.3,192.0 L720.3,189.9 Q720.3,187.7 722.5,187.7 L742.2,187.7 Q744.3,187.7 744.3,189.9 L744.3,192.0 Z" class="mark"/></g><line x1="44" x2="752" y1="192" y2="192" class="axis"/></svg><details class='tableview'><summary>Show as table</summary><table><thead><tr><th>Interval start</th><th class='num'>Order lines</th></tr></thead><tbody><tr><td>08:30</td><td class='num'>19</td></tr><tr><td>08:45</td><td class='num'>93</td></tr><tr><td>09:00</td><td class='num'>32</td></tr><tr><td>09:15</td><td class='num'>1</td></tr><tr><td>09:30</td><td class='num'>20</td></tr><tr><td>09:45</td><td class='num'>5</td></tr><tr><td>10:00</td><td class='num'>764</td></tr><tr><td>10:15</td><td class='num'>323</td></tr><tr><td>10:30</td><td class='num'>0</td></tr><tr><td>10:45</td><td class='num'>47</td></tr><tr><td>11:00</td><td class='num'>0</td></tr><tr><td>11:15</td><td class='num'>39</td></tr><tr><td>11:30</td><td class='num'>74</td></tr><tr><td>11:45</td><td class='num'>25</td></tr><tr><td>12:00</td><td class='num'>36</td></tr><tr><td>12:15</td><td class='num'>100</td></tr><tr><td>12:30</td><td class='num'>21</td></tr><tr><td>12:45</td><td class='num'>19</td></tr></tbody></table></details><p class="small">The 10:00 peak (764 lines) is mostly one order: invoice 581492 with 730 lines - a single wholesale basket arriving at once, which is why per-SKU volumes stay small even when the order stream spikes.</p></div>
+<section id="trading-day"><div class="wrap">
+<div class="sec-head"><div class="kicker">Source data</div><h2 class="title">The real trading day</h2>
+<p class="sub">Real order lines per 15 minutes on 9 Dec 2011 (source times). Hover or focus a bar for its value.</p></div>
+<div class="card reveal"><svg viewBox="0 0 760 220" role="img" aria-label="Real order lines per 15 minutes, 9 Dec 2011" class="chart"><line x1="44" x2="752" y1="192.0" y2="192.0" class="grid"/><text x="38" y="196.0" class="tick" text-anchor="end">0</text><line x1="44" x2="752" y1="147.0" y2="147.0" class="grid"/><text x="38" y="151.0" class="tick" text-anchor="end">200</text><line x1="44" x2="752" y1="102.0" y2="102.0" class="grid"/><text x="38" y="106.0" class="tick" text-anchor="end">400</text><line x1="44" x2="752" y1="57.0" y2="57.0" class="grid"/><text x="38" y="61.0" class="tick" text-anchor="end">600</text><line x1="44" x2="752" y1="12.0" y2="12.0" class="grid"/><text x="38" y="16.0" class="tick" text-anchor="end">800</text><g class="bar" tabindex="0" style="--i:0" data-label="08:30" data-value="19 order lines"><rect x="44.0" y="12" width="39.3" height="180" class="hit"/><path d="M51.7,192.0 L51.7,189.9 Q51.7,187.7 53.8,187.7 L73.5,187.7 Q75.7,187.7 75.7,189.9 L75.7,192.0 Z" class="mark"/></g><text x="63.7" y="212" class="tick" text-anchor="middle">08:30</text><g class="bar" tabindex="0" style="--i:1" data-label="08:45" data-value="93 order lines"><rect x="83.3" y="12" width="39.3" height="180" class="hit"/><path d="M91.0,192.0 L91.0,175.1 Q91.0,171.1 95.0,171.1 L111.0,171.1 Q115.0,171.1 115.0,175.1 L115.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:2" data-label="09:00" data-value="32 order lines"><rect x="122.7" y="12" width="39.3" height="180" class="hit"/><path d="M130.3,192.0 L130.3,188.4 Q130.3,184.8 133.9,184.8 L150.7,184.8 Q154.3,184.8 154.3,188.4 L154.3,192.0 Z" class="mark"/></g><text x="142.3" y="212" class="tick" text-anchor="middle">09:00</text><g class="bar" tabindex="0" style="--i:3" data-label="09:15" data-value="1 order lines"><rect x="162.0" y="12" width="39.3" height="180" class="hit"/><path d="M169.7,192.0 L169.7,191.9 Q169.7,191.8 169.8,191.8 L193.6,191.8 Q193.7,191.8 193.7,191.9 L193.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:4" data-label="09:30" data-value="20 order lines"><rect x="201.3" y="12" width="39.3" height="180" class="hit"/><path d="M209.0,192.0 L209.0,189.8 Q209.0,187.5 211.2,187.5 L230.8,187.5 Q233.0,187.5 233.0,189.8 L233.0,192.0 Z" class="mark"/></g><text x="221.0" y="212" class="tick" text-anchor="middle">09:30</text><g class="bar" tabindex="0" style="--i:5" data-label="09:45" data-value="5 order lines"><rect x="240.7" y="12" width="39.3" height="180" class="hit"/><path d="M248.3,192.0 L248.3,191.4 Q248.3,190.9 248.9,190.9 L271.8,190.9 Q272.3,190.9 272.3,191.4 L272.3,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:6" data-label="10:00" data-value="764 order lines"><rect x="280.0" y="12" width="39.3" height="180" class="hit"/><path d="M287.7,192.0 L287.7,24.1 Q287.7,20.1 291.7,20.1 L307.7,20.1 Q311.7,20.1 311.7,24.1 L311.7,192.0 Z" class="mark"/></g><text x="299.7" y="212" class="tick" text-anchor="middle">10:00</text><g class="bar" tabindex="0" style="--i:7" data-label="10:15" data-value="323 order lines"><rect x="319.3" y="12" width="39.3" height="180" class="hit"/><path d="M327.0,192.0 L327.0,123.3 Q327.0,119.3 331.0,119.3 L347.0,119.3 Q351.0,119.3 351.0,123.3 L351.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:8" data-label="10:30" data-value="0 order lines"><rect x="358.7" y="12" width="39.3" height="180" class="hit"/><path d="M366.3,192.0 L366.3,192.0 Q366.3,192.0 366.3,192.0 L390.3,192.0 Q390.3,192.0 390.3,192.0 L390.3,192.0 Z" class="mark"/></g><text x="378.3" y="212" class="tick" text-anchor="middle">10:30</text><g class="bar" tabindex="0" style="--i:9" data-label="10:45" data-value="47 order lines"><rect x="398.0" y="12" width="39.3" height="180" class="hit"/><path d="M405.7,192.0 L405.7,185.4 Q405.7,181.4 409.7,181.4 L425.7,181.4 Q429.7,181.4 429.7,185.4 L429.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:10" data-label="11:00" data-value="0 order lines"><rect x="437.3" y="12" width="39.3" height="180" class="hit"/><path d="M445.0,192.0 L445.0,192.0 Q445.0,192.0 445.0,192.0 L469.0,192.0 Q469.0,192.0 469.0,192.0 L469.0,192.0 Z" class="mark"/></g><text x="457.0" y="212" class="tick" text-anchor="middle">11:00</text><g class="bar" tabindex="0" style="--i:11" data-label="11:15" data-value="39 order lines"><rect x="476.7" y="12" width="39.3" height="180" class="hit"/><path d="M484.3,192.0 L484.3,187.2 Q484.3,183.2 488.3,183.2 L504.3,183.2 Q508.3,183.2 508.3,187.2 L508.3,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:12" data-label="11:30" data-value="74 order lines"><rect x="516.0" y="12" width="39.3" height="180" class="hit"/><path d="M523.7,192.0 L523.7,179.3 Q523.7,175.3 527.7,175.3 L543.7,175.3 Q547.7,175.3 547.7,179.3 L547.7,192.0 Z" class="mark"/></g><text x="535.7" y="212" class="tick" text-anchor="middle">11:30</text><g class="bar" tabindex="0" style="--i:13" data-label="11:45" data-value="25 order lines"><rect x="555.3" y="12" width="39.3" height="180" class="hit"/><path d="M563.0,192.0 L563.0,189.2 Q563.0,186.4 565.8,186.4 L584.2,186.4 Q587.0,186.4 587.0,189.2 L587.0,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:14" data-label="12:00" data-value="36 order lines"><rect x="594.7" y="12" width="39.3" height="180" class="hit"/><path d="M602.3,192.0 L602.3,187.9 Q602.3,183.9 606.3,183.9 L622.3,183.9 Q626.3,183.9 626.3,187.9 L626.3,192.0 Z" class="mark"/></g><text x="614.3" y="212" class="tick" text-anchor="middle">12:00</text><g class="bar" tabindex="0" style="--i:15" data-label="12:15" data-value="100 order lines"><rect x="634.0" y="12" width="39.3" height="180" class="hit"/><path d="M641.7,192.0 L641.7,173.5 Q641.7,169.5 645.7,169.5 L661.7,169.5 Q665.7,169.5 665.7,173.5 L665.7,192.0 Z" class="mark"/></g><g class="bar" tabindex="0" style="--i:16" data-label="12:30" data-value="21 order lines"><rect x="673.3" y="12" width="39.3" height="180" class="hit"/><path d="M681.0,192.0 L681.0,189.6 Q681.0,187.3 683.4,187.3 L702.6,187.3 Q705.0,187.3 705.0,189.6 L705.0,192.0 Z" class="mark"/></g><text x="693.0" y="212" class="tick" text-anchor="middle">12:30</text><g class="bar" tabindex="0" style="--i:17" data-label="12:45" data-value="19 order lines"><rect x="712.7" y="12" width="39.3" height="180" class="hit"/><path d="M720.3,192.0 L720.3,189.9 Q720.3,187.7 722.5,187.7 L742.2,187.7 Q744.3,187.7 744.3,189.9 L744.3,192.0 Z" class="mark"/></g><line x1="44" x2="752" y1="192" y2="192" class="axis"/></svg><details class='tableview'><summary>Show as table</summary><table><thead><tr><th>Interval start</th><th class='num'>Order lines</th></tr></thead><tbody><tr><td>08:30</td><td class='num'>19</td></tr><tr><td>08:45</td><td class='num'>93</td></tr><tr><td>09:00</td><td class='num'>32</td></tr><tr><td>09:15</td><td class='num'>1</td></tr><tr><td>09:30</td><td class='num'>20</td></tr><tr><td>09:45</td><td class='num'>5</td></tr><tr><td>10:00</td><td class='num'>764</td></tr><tr><td>10:15</td><td class='num'>323</td></tr><tr><td>10:30</td><td class='num'>0</td></tr><tr><td>10:45</td><td class='num'>47</td></tr><tr><td>11:00</td><td class='num'>0</td></tr><tr><td>11:15</td><td class='num'>39</td></tr><tr><td>11:30</td><td class='num'>74</td></tr><tr><td>11:45</td><td class='num'>25</td></tr><tr><td>12:00</td><td class='num'>36</td></tr><tr><td>12:15</td><td class='num'>100</td></tr><tr><td>12:30</td><td class='num'>21</td></tr><tr><td>12:45</td><td class='num'>19</td></tr></tbody></table></details><p class="note">The 10:00 peak (764 lines) is mostly one order: invoice 581492 with 730 lines - a single wholesale basket arriving at once, which is why per-SKU volumes stay small even when the order stream spikes.</p></div>
+</div></section>
 
-<h2>Live API responses</h2>
-<p class="muted">Captured from the running FastAPI service when this report was generated.</p>
-<div class="card"><div class='api'><div class='api-req'><span class='method'>GET</span> <span class='mono'>/quality/status</span><span class='api-status ok'>200</span></div><pre>{
-  &quot;pipeline_freshness_seconds&quot;: 13.779688,
-  &quot;is_fresh&quot;: true,
-  &quot;anomalies_last_10min&quot;: 12
-}</pre></div><div class='api'><div class='api-req'><span class='method'>GET</span> <span class='mono'>/inventory/21137</span><span class='api-status ok'>200</span></div><pre>{
-  &quot;product_id&quot;: &quot;21137&quot;,
-  &quot;total_quantity_on_hand&quot;: 1709,
-  &quot;by_warehouse&quot;: [
+<section id="api"><div class="wrap">
+<div class="sec-head"><div class="kicker">Serving</div><h2 class="title">Live API responses</h2>
+<p class="sub">Captured from the running FastAPI service when this report was generated.</p></div>
+<div class="api-grid reveal"><div class='api'><div class='api-req'><span class='method'>GET</span><span class='mono'>/quality/status</span><span class='api-status ok'>200</span></div><pre>{
+  <span class='j-k'>&quot;pipeline_freshness_seconds&quot;</span>: <span class='j-n'>14.256185</span>,
+  <span class='j-k'>&quot;is_fresh&quot;</span>: <span class='j-b'>true</span>,
+  <span class='j-k'>&quot;anomalies_last_10min&quot;</span>: <span class='j-n'>12</span>
+}</pre></div><div class='api'><div class='api-req'><span class='method'>GET</span><span class='mono'>/inventory/21137</span><span class='api-status ok'>200</span></div><pre>{
+  <span class='j-k'>&quot;product_id&quot;</span>: <span class='j-s'>&quot;21137&quot;</span>,
+  <span class='j-k'>&quot;total_quantity_on_hand&quot;</span>: <span class='j-n'>1709</span>,
+  <span class='j-k'>&quot;by_warehouse&quot;</span>: [
     {
-      &quot;warehouse_id&quot;: &quot;WH-UK&quot;,
-      &quot;quantity_on_hand&quot;: 1709
+      <span class='j-k'>&quot;warehouse_id&quot;</span>: <span class='j-s'>&quot;WH-UK&quot;</span>,
+      <span class='j-k'>&quot;quantity_on_hand&quot;</span>: <span class='j-n'>1709</span>
     }
   ],
-  &quot;pipeline_freshness_seconds&quot;: 13.845777
-}</pre></div><div class='api'><div class='api-req'><span class='method'>GET</span> <span class='mono'>/reorder-recommendations?limit=1</span><span class='api-status ok'>200</span></div><pre>[
+  <span class='j-k'>&quot;pipeline_freshness_seconds&quot;</span>: <span class='j-n'>14.34412</span>
+}</pre></div><div class='api'><div class='api-req'><span class='method'>GET</span><span class='mono'>/reorder-recommendations?limit=1</span><span class='api-status ok'>200</span></div><pre>[
   {
-    &quot;warehouse_id&quot;: &quot;WH-UK&quot;,
-    &quot;product_id&quot;: &quot;90169&quot;,
-    &quot;quantity_on_hand&quot;: 0,
-    &quot;avg_daily_consumption&quot;: 0.14,
-    &quot;days_until_stockout&quot;: 0.0,
-    &quot;risk_level&quot;: &quot;critical&quot;,
-    &quot;recommended_reorder_quantity&quot;: 1,
-    &quot;demand_source&quot;: &quot;hot_tier_recent_sales&quot;
+    <span class='j-k'>&quot;warehouse_id&quot;</span>: <span class='j-s'>&quot;WH-UK&quot;</span>,
+    <span class='j-k'>&quot;product_id&quot;</span>: <span class='j-s'>&quot;90169&quot;</span>,
+    <span class='j-k'>&quot;quantity_on_hand&quot;</span>: <span class='j-n'>0</span>,
+    <span class='j-k'>&quot;avg_daily_consumption&quot;</span>: <span class='j-n'>0.14</span>,
+    <span class='j-k'>&quot;days_until_stockout&quot;</span>: <span class='j-n'>0.0</span>,
+    <span class='j-k'>&quot;risk_level&quot;</span>: <span class='j-s'>&quot;critical&quot;</span>,
+    <span class='j-k'>&quot;recommended_reorder_quantity&quot;</span>: <span class='j-n'>1</span>,
+    <span class='j-k'>&quot;demand_source&quot;</span>: <span class='j-s'>&quot;hot_tier_recent_sales&quot;</span>
   }
 ]</pre></div></div>
+</div></section>
 
-<h2>What is real, what is modelled</h2>
+<section id="data"><div class="wrap">
+<div class="sec-head"><div class="kicker">Transparency</div><h2 class="title">What is real, what is modelled</h2></div>
 <div class="grid2">
-<div class="card callout good"><h3>Real (from the source data)</h3><ul class="tight">
+<div class="card callout good reveal"><h3>Real (from the source data)</h3><ul class="tight">
 <li>Every order line: invoice, product, quantity, minute-level timestamp, customer, country</li>
 <li>Cancellations, replayed as returns that put stock back</li>
 <li>Data-quality problems: the 80,995-unit error, 1,006 guest lines with no customer id, non-product codes (postage, manual)</li>
 <li>Each product's 28-day demand history, used for reorder maths</li></ul></div>
-<div class="card callout"><h3>Modelled or injected (labelled)</h3><ul class="tight">
+<div class="card callout info reveal"><h3>Modelled or injected (labelled)</h3><ul class="tight">
 <li><strong>Warehouse</strong>: the retailer shipped from one site, so customers are routed to a regional centre (UK / EU / Nordic) by country</li>
 <li><strong>Opening stock</strong>: stock levels aren't public. Each position starts with the day's demand plus 0.5–60 days of cover, based on real history</li>
 <li><strong>Fulfilment delay</strong>: 10–90s after each order</li>
 <li><strong>Faults</strong>: 10 dropped fulfilments, 20 duplicate redeliveries, 10 malformed or invalid events, each with a known expected outcome</li></ul></div>
 </div>
+</div></section>
+</main>
 
-<footer>Data: Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D Licensed CC BY 4.0 — <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">https://archive.ics.uci.edu/dataset/502/online+retail+ii</a>.
-This report is generated by <span class="mono">scripts/generate_report.py</span> and needs no network access to view.</footer>
-</main><div id="tip" role="tooltip"></div><script>
+<footer class="foot"><div class="wrap">Data: Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D Licensed CC BY 4.0 — <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">https://archive.ics.uci.edu/dataset/502/online+retail+ii</a>.
+This report is generated by <code class="path">scripts/generate_report.py</code> and needs no network access to view.</div></footer>
+<div id="tip" role="tooltip"></div><script>
+(function(){
+const root=document.documentElement;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Theme toggle: starts from the system setting, remembers the user's choice.
+const btn=document.getElementById('theme');
+if(!root.dataset.theme)root.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+btn.addEventListener('click',()=>{const t=root.dataset.theme==='dark'?'light':'dark';root.dataset.theme=t;
+try{localStorage.setItem('report-theme',t)}catch(e){}});
+
+// Numbers count up from zero the first time they scroll into view.
+function countUp(el){const end=+el.dataset.count,suf=el.dataset.suffix||'',t0=performance.now(),dur=1200;
+function step(t){const p=Math.min((t-t0)/dur,1),e=1-Math.pow(1-p,3);
+el.textContent=Math.round(end*e).toLocaleString('en-US')+suf;if(p<1)requestAnimationFrame(step);}
+requestAnimationFrame(step);}
+
+// Sections fade in once; with reduced motion everything is shown at once.
+const items=[...document.querySelectorAll('.reveal')];
+function show(el){el.classList.add('in');if(!reduce)el.querySelectorAll('[data-count]').forEach(countUp);}
+if(reduce||!('IntersectionObserver' in window)){items.forEach(el=>el.classList.add('in'));}
+else{const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){show(e.target);io.unobserve(e.target);}}),
+{threshold:.08,rootMargin:'0px 0px -40px 0px'});items.forEach(el=>io.observe(el));}
+addEventListener('beforeprint',()=>items.forEach(el=>el.classList.add('in')));
+
+// Highlight the nav link for the section in view.
+const links=[...document.querySelectorAll('.nav-links a')];
+if('IntersectionObserver' in window){const spy=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;
+links.forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+e.target.id));}),{rootMargin:'-40% 0px -55% 0px'});
+document.querySelectorAll('main [id]').forEach(s=>spy.observe(s));}
+
+// Chart tooltips, for pointer and keyboard.
 const tip=document.getElementById('tip');
-function show(e,g){const r=g.getBoundingClientRect();tip.replaceChildren();
+function tipShow(e,g){const r=g.getBoundingClientRect();tip.replaceChildren();
 const v=document.createElement('strong');v.textContent=g.dataset.value;const l=document.createElement('span');
 l.textContent='from '+g.dataset.label;tip.append(v,l);tip.style.display='block';
-const x=e&&e.clientX?e.clientX:r.left+r.width/2, y=e&&e.clientY?e.clientY:r.top;
-tip.style.left=Math.min(x+12,innerWidth-170)+'px';tip.style.top=(y-48)+'px';}
-document.querySelectorAll('.bar').forEach(g=>{g.addEventListener('pointermove',e=>show(e,g));
-g.addEventListener('focus',()=>show(null,g));g.addEventListener('pointerleave',()=>tip.style.display='none');
+const x=e&&e.clientX?e.clientX:r.left+r.width/2,y=e&&e.clientY?e.clientY:r.top;
+tip.style.left=Math.min(x+12,innerWidth-180)+'px';tip.style.top=(y-56)+'px';}
+document.querySelectorAll('.bar').forEach(g=>{g.addEventListener('pointermove',e=>tipShow(e,g));
+g.addEventListener('focus',()=>tipShow(null,g));g.addEventListener('pointerleave',()=>tip.style.display='none');
 g.addEventListener('blur',()=>tip.style.display='none');});
+})();
 </script></body></html>

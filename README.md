@@ -89,7 +89,7 @@ Why Kafka partitions by warehouse, why 5-minute windows, why idempotency keys: e
 Each run generates a self-contained HTML report that compares every **expected** outcome with what the running system **actually** did:
 
 <p align="center">
-  <img src="docs/assets/run-report.png" width="90%" alt="Run report: all 10 correctness checks passed, with headline numbers and the data flow">
+  <img src="docs/assets/run-report.png" width="90%" alt="Run report: all 10 correctness checks passed, with the headline numbers for the run">
 </p>
 
 | Check | Expected | Actual |
@@ -202,11 +202,6 @@ Root causes and details for each are in [docs/TROUBLESHOOTING.md](docs/TROUBLESH
 
 </details>
 
-## What's next
-
-- **Storage tiering:** move data older than 7 days from Postgres to Parquet files on S3.
-- **Alerting:** alert on dead-letter queue growth and stale data, using the existing `/metrics` endpoint.
-- **Scaling out:** one Kafka partition per warehouse, with several validators sharing the load.
 
 ---
 
