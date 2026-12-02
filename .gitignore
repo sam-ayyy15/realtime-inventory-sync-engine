@@ -7,10 +7,6 @@ venv/
 data/
 volumes/
 *.parquet
-*.duckdb
 .pytest_cache/
 .ruff_cache/
-dbt/target/
-dbt/logs/
-dbt/dbt_packages/
 .run/

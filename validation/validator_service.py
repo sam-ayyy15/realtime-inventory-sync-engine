@@ -1,12 +1,10 @@
-"""Validation & Dedup layer: raw events in, clean deduped events out.
+"""Validator service: reads raw stock events and forwards clean, deduplicated ones.
 
-Consumes the raw `warehouse.inventory.delta` topic and, for each micro-batch:
-  1. checks each event's shape against the registered Avro schema
-  2. runs the surviving events through Great Expectations business rules
-  3. checks each surviving event's idempotency key against Redis
-Malformed/rule-failing events go to the DLQ topic with a reason instead of
-crashing the service, per the "stream jobs must handle malformed events
-gracefully" rule in the project guidelines.
+For each micro-batch:
+  1. Check each event against the Avro schema.
+  2. Check business rules (event_rules.py).
+  3. Drop duplicates using the idempotency key in Redis.
+Rejected events go to the DLQ topic with a reason; the service never stops on bad input.
 """
 
 import json
@@ -18,7 +16,7 @@ from fastavro.validation import validate as avro_validate
 from kafka import KafkaConsumer, KafkaProducer
 from redis import Redis
 
-from validation.expectations import InventoryEventValidator
+from validation import event_rules
 from validation.idempotency import IdempotencyChecker
 from validation.schema_registry import SchemaRegistry
 from validation import metrics
@@ -37,10 +35,9 @@ METRICS_PORT = int(os.environ.get("VALIDATOR_METRICS_PORT", 8000))
 
 
 def ensure_schema_registered(registry: SchemaRegistry) -> dict:
-    """Registers the on-disk schema as the subject's latest version if it
-    changed. register_schema() enforces backward compatibility, so a
-    breaking edit to the .avsc file stops the validator at startup instead
-    of silently letting old and new producers disagree mid-stream.
+    """Registers the schema file as a new version if it has changed.
+
+    Fails at startup if the change isn't backward compatible.
     """
     schema = json.loads(SCHEMA_PATH.read_text())
     if registry.get_latest_schema(SCHEMA_SUBJECT) != schema:
@@ -60,30 +57,17 @@ def run() -> None:
     registry = SchemaRegistry(redis_client)
     schema = ensure_schema_registered(registry)
     idempotency = IdempotencyChecker(redis_client)
-    ge_validator = InventoryEventValidator()
+    rules = event_rules.load_rules()
 
-    # api_version pinned explicitly on both clients: kafka-python-ng's
-    # automatic broker API-version probe intermittently times out against
-    # Redpanda under load and raises NoBrokersAvailable even though the
-    # broker is healthy and reachable.
-    #
-    # No value_deserializer/key_deserializer here deliberately: a
-    # JSONDecodeError raised inside kafka-python's own deserializer
-    # callback happens deep in its internal fetch/iterator machinery,
-    # before a message ever reaches the loop body below - no try/except
-    # around the loop can catch it, the consumer just crashes. Worse, the
-    # offset for that message is never marked consumed, so on restart the
-    # consumer hits the exact same poison-pill message and crashes again,
-    # forever. Decoding manually in the loop, where a failure can be
-    # caught and routed to the DLQ instead, avoids both problems.
+    # api_version is pinned because the client's version probe is unreliable
+    # against Redpanda. Messages are decoded in the loop rather than by a
+    # value_deserializer, so invalid JSON can go to the DLQ instead of
+    # crashing the consumer on the same message after every restart.
     consumer = KafkaConsumer(
         RAW_TOPIC,
         bootstrap_servers=broker,
         api_version=(3, 4, 1),
-        # Without an explicit group_id, kafka-python disables consumer-
-        # group coordination entirely: no offsets are ever committed, so
-        # every restart replays the *entire* topic from "earliest" again
-        # instead of resuming where it left off.
+        # A group_id is needed for offsets to be committed across restarts.
         group_id="inventory-validator",
         auto_offset_reset="earliest",
         enable_auto_commit=True,
@@ -103,7 +87,7 @@ def run() -> None:
     def flush() -> None:
         if not batch:
             return
-        _process_batch(batch, keys, schema, ge_validator, idempotency, producer)
+        _process_batch(batch, keys, schema, rules, idempotency, producer)
         batch.clear()
         keys.clear()
 
@@ -148,41 +132,44 @@ def _process_batch(
     batch: list[dict],
     keys: list[str],
     schema: dict,
-    ge_validator: InventoryEventValidator,
+    rules: dict,
     idempotency: IdempotencyChecker,
     producer: KafkaProducer,
 ) -> None:
+    """Runs the schema check, business rules and dedup for one micro-batch.
+
+    Dedup runs last so Redis is only called for events that will be forwarded.
+    """
     metrics.events_processed_total.inc(len(batch))
     with metrics.batch_processing_seconds.time():
+        key_by_event: dict[int, str] = {}
         schema_ok_events = []
         for event, key in zip(batch, keys):
             if avro_validate(event, schema, raise_errors=False):
-                schema_ok_events.append((event, key))
+                schema_ok_events.append(event)
+                key_by_event[id(event)] = key
             else:
                 _send_to_dlq(producer, key, event, "schema_validation_failed")
 
-        if not schema_ok_events:
-            return
+        if schema_ok_events:
+            result = event_rules.validate_batch(schema_ok_events, rules)
+            for event, reason in result.invalid_events:
+                _send_to_dlq(producer, key_by_event[id(event)], event, reason)
 
-        result = ge_validator.validate_batch([e for e, _ in schema_ok_events])
-        for event, reason in result.invalid_events:
-            matching_key = next(k for e, k in schema_ok_events if e is event)
-            _send_to_dlq(producer, matching_key, event, reason)
+            metrics.batch_completeness_ratio.set(result.completeness_ratio)
+            if not result.meets_completeness_gate:
+                print(
+                    f"WARNING: batch completeness {result.completeness_ratio:.2%} "
+                    f"below {rules['min_completeness_ratio']:.0%} gate",
+                    flush=True,
+                )
 
-        metrics.batch_completeness_ratio.set(result.completeness_ratio)
-        if not result.meets_completeness_gate:
-            print(
-                f"WARNING: batch completeness {result.completeness_ratio:.2%} "
-                f"below {ge_validator.rules['min_completeness_ratio']:.0%} gate"
-            )
-
-        for event in result.valid_events:
-            matching_key = next(k for e, k in schema_ok_events if e is event)
-            if idempotency.is_new(event["idempotency_key"]):
-                producer.send(VALIDATED_TOPIC, key=matching_key, value=event)
-                metrics.events_validated_total.inc()
-            else:
-                metrics.events_duplicate_total.inc()
+            for event in result.valid_events:
+                if idempotency.is_new(event["idempotency_key"]):
+                    producer.send(VALIDATED_TOPIC, key=key_by_event[id(event)], value=event)
+                    metrics.events_validated_total.inc()
+                else:
+                    metrics.events_duplicate_total.inc()
 
         producer.flush()
 

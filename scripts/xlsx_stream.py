@@ -1,11 +1,7 @@
-"""Streams rows out of an .xlsx file using only the standard library.
+"""Streams rows from an .xlsx file using only the standard library.
 
-Why not pandas.read_excel / openpyxl: the UCI Online Retail II workbook is
-~1M rows, and loading it whole costs 2-3GB of RAM - more than this 8GB dev
-laptop can spare while Docker is running. An .xlsx file is just a zip of
-XML parts, so iterparse-ing the sheet XML and clearing each row after
-reading it keeps memory flat (only the shared-strings table, ~50K short
-strings, is held in memory).
+The source workbook has ~1M rows; loading it with pandas or openpyxl needs
+2-3 GB of RAM. Parsing the sheet XML incrementally keeps memory use low.
 """
 
 from __future__ import annotations

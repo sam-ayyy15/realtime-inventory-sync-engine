@@ -14,11 +14,6 @@ def test_succeeds_immediately_without_retry():
 
 
 def test_retries_on_operational_error_and_eventually_succeeds():
-    """Regression test: a brief Postgres outage (e.g. a container restart)
-    used to kill the whole Spark streaming query and the driver process
-    outright, since foreachBatch has no retry of its own - found via
-    adversarial testing (docs/TROUBLESHOOTING.md, scenario 4c).
-    """
     attempts = {"count": 0}
 
     def flaky():
@@ -45,7 +40,7 @@ def test_raises_after_exhausting_all_attempts():
 
 
 def test_non_operational_errors_are_not_retried():
-    """A bug in our own upsert SQL shouldn't be masked by retrying it."""
+    """SQL errors are bugs, not outages, so they aren't retried."""
 
     def raises_value_error():
         raise ValueError("not a connection problem")

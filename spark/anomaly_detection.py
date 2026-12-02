@@ -1,14 +1,10 @@
-"""Rule-based anomaly checks (no ML - this is a data engineering project, not
-data science, per the project guidelines).
-"""
+"""Rule-based anomaly checks with fixed, explainable thresholds."""
 
 from __future__ import annotations
 
 import uuid
 
-# Thresholds are deliberately simple, fixed constants rather than learned: a
-# window's net delta or event count outside these bounds is anomalous enough
-# to be worth a human or downstream alert looking at.
+# Per 5-minute window, per warehouse/product.
 NET_DELTA_THRESHOLD = 200
 EVENT_COUNT_THRESHOLD = 30
 
@@ -44,12 +40,7 @@ def detect_window_anomalies(window_aggregates: list[dict]) -> list[dict]:
 
 
 def detect_unfulfilled_orders(unmatched_orders: list[dict]) -> list[dict]:
-    """Flags orders with no matching inventory-decrement event.
-
-    Comes from the order.placed <-> warehouse.inventory.delta stream join:
-    an order that never shows up as a "sale" delta means the warehouse
-    management system likely failed to sync the fulfillment.
-    """
+    """Turns orders left unmatched by the fulfilment join into anomalies."""
     anomalies = []
     for order in unmatched_orders:
         anomalies.append(

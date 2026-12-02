@@ -1,10 +1,8 @@
-"""Postgres helpers for the Spark Streaming job - kept free of any pyspark
-import so compute_net_deltas is unit-testable without installing pyspark
-into the host venv/CI (it only runs inside the Spark container).
+"""Postgres writes for the Spark streaming job.
 
-Plain psycopg2 upserts inside foreachBatch, not Spark's JDBC writer: Spark's
-JDBC writer only supports append/overwrite, not UPSERT, and the project guidelines
-requires every write to be idempotent.
+Uses psycopg2 upserts inside foreachBatch because Spark's JDBC writer only
+supports append/overwrite, and every write here must be idempotent.
+This module doesn't import pyspark, so it can be unit-tested without Spark.
 """
 
 from __future__ import annotations
@@ -27,16 +25,11 @@ def get_postgres_connection():
 
 
 def run_with_pg_retry(fn, max_attempts: int = 6, base_delay_seconds: float = 2.0):
-    """Retries fn() with exponential backoff on a transient Postgres
-    connection failure.
+    """Retries fn() with exponential backoff on Postgres connection errors.
 
-    Confirmed via adversarial testing: a brief Postgres outage (e.g. a
-    container restart) raises psycopg2.OperationalError inside foreachBatch,
-    and Spark has no retry of its own for that - an uncaught exception
-    there terminates the streaming query *and kills the whole driver
-    process*, requiring a full manual restart. Total backoff with the
-    defaults is ~2+4+8+16+32 = 62s, enough to ride out a typical restart
-    without masking a genuinely dead database forever.
+    An exception inside foreachBatch stops the streaming query, so a short
+    database restart would otherwise take the whole job down. The default
+    backoff (2+4+8+16+32 s) covers a restart without hiding a real outage.
     """
     last_exc = None
     for attempt in range(max_attempts):
@@ -50,14 +43,11 @@ def run_with_pg_retry(fn, max_attempts: int = 6, base_delay_seconds: float = 2.0
 
 
 def upsert_inventory_events(conn, rows: list[dict]) -> set[str]:
-    """Inserts new events, skipping ones already seen by idempotency_key.
+    """Inserts events, skipping any idempotency_key already stored.
 
-    Returns the idempotency_keys that were *actually* newly inserted.
-    Callers must use this set (not the full input batch) to decide what
-    to apply to inventory_current - otherwise a redelivered event (Spark's
-    foreachBatch is at-least-once, so this happens after restarts) would
-    be correctly rejected here but still double-counted in the running
-    stock total.
+    Returns only the keys that were newly inserted. foreachBatch is
+    at-least-once, so callers must update stock from this set, not from the
+    whole batch, or a redelivered event would be counted twice.
     """
     if not rows:
         return set()
@@ -92,15 +82,10 @@ def upsert_inventory_events(conn, rows: list[dict]) -> set[str]:
 
 
 def compute_net_deltas(rows: list[dict], inserted_keys: set[str]) -> dict[tuple[str, str], int]:
-    """Sums delta_quantity per (warehouse_id, product_id), counting each
-    idempotency_key at most once.
+    """Sums delta_quantity per (warehouse_id, product_id), once per key.
 
-    Two things can put the same idempotency_key in `rows` more than once:
-    a redelivered event from a prior, already-committed batch (excluded
-    by not being in `inserted_keys`) and two copies of the same event
-    landing in *this same* micro-batch (excluded by `seen_keys` - relying
-    on `inserted_keys` membership alone isn't enough, since both copies
-    share one key and so both pass that check).
+    Skips keys from earlier batches (not in inserted_keys) and duplicate
+    copies within this batch (seen_keys).
     """
     seen_keys: set[str] = set()
     net_deltas: dict[tuple[str, str], int] = {}

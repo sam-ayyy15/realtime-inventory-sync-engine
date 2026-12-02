@@ -21,8 +21,5 @@ jobs:
         run: ruff check .
 
       - name: Run tests
-        # Only tests/test_validation.py and tests/test_rules.py run here:
-        # they're infra-independent (fakeredis + pure functions). Spark,
-        # Airflow, and the live-Postgres dbt run are exercised manually
-        # against the docker-compose stack - see docs/ARCHITECTURE.md.
+        # Unit tests only; they need no running services.
         run: pytest tests/ -v

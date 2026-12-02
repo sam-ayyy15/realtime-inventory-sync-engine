@@ -1,5 +1,4 @@
--- Hot storage (Postgres, 7-day retention, indexed for point lookups).
--- A separate Airflow job tiers rows older than 7 days down to DuckDB.
+-- Hot storage for recent events, current stock and anomalies.
 
 CREATE TABLE IF NOT EXISTS inventory_events (
     event_id UUID PRIMARY KEY,
@@ -13,7 +12,7 @@ CREATE TABLE IF NOT EXISTS inventory_events (
     UNIQUE (idempotency_key)
 );
 
--- Append-only event log is queried by warehouse + recency, so index that path.
+-- Event log, queried by warehouse and time.
 CREATE INDEX IF NOT EXISTS idx_inventory_events_warehouse_time
     ON inventory_events (warehouse_id, event_timestamp DESC);
 
@@ -25,13 +24,11 @@ CREATE TABLE IF NOT EXISTS inventory_current (
     PRIMARY KEY (warehouse_id, product_id)
 );
 
--- Serving layer reads "is product X in stock anywhere" frequently.
+-- Supports per-product availability lookups.
 CREATE INDEX IF NOT EXISTS idx_inventory_current_product
     ON inventory_current (product_id);
 
--- Output of the Spark Streaming job's 5-minute tumbling window aggregation,
--- one row per (warehouse, product, window). Used for trend queries and as
--- the input to rule-based anomaly detection.
+-- 5-minute window totals per warehouse/product, written by Spark.
 CREATE TABLE IF NOT EXISTS inventory_window_aggregates (
     warehouse_id TEXT NOT NULL,
     product_id TEXT NOT NULL,
@@ -43,13 +40,10 @@ CREATE TABLE IF NOT EXISTS inventory_window_aggregates (
     PRIMARY KEY (warehouse_id, product_id, window_start)
 );
 
--- Rule-based anomalies surfaced by the Spark job: volume spikes within a
--- window, and orders with no matching inventory-decrement event (stream
--- join between order.placed and warehouse.inventory.delta).
+-- Volume spikes and unfulfilled orders detected by Spark.
 CREATE TABLE IF NOT EXISTS inventory_anomalies (
     anomaly_id UUID PRIMARY KEY,
-    -- Spark's foreachBatch can re-run a batch after a failure (at-least-once),
-    -- so anomaly rows need their own idempotency key, distinct from anomaly_id.
+    -- Makes inserts idempotent when Spark re-runs a batch.
     dedup_key TEXT NOT NULL UNIQUE,
     anomaly_type TEXT NOT NULL,
     warehouse_id TEXT NOT NULL,
@@ -62,12 +56,8 @@ CREATE TABLE IF NOT EXISTS inventory_anomalies (
 CREATE INDEX IF NOT EXISTS idx_inventory_anomalies_detected
     ON inventory_anomalies (detected_at DESC);
 
--- Batch-computed demand baseline per warehouse/product (average units/day
--- over a trailing window of history). Reorder and stockout maths read this
--- instead of extrapolating from the last few hours of the hot tier: for a
--- wholesale catalogue, one customer buying 48 units once a month would
--- otherwise look like "48 units/day". Real-time stock position (streaming)
--- + historical demand rate (batch) is the standard split for this.
+-- Average daily demand per warehouse/product from historical data, used
+-- for reorder calculations instead of a few hours of live sales.
 CREATE TABLE IF NOT EXISTS demand_baseline (
     warehouse_id TEXT NOT NULL,
     product_id TEXT NOT NULL,

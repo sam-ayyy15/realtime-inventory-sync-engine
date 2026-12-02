@@ -1,30 +1,18 @@
-"""Replays the real-transaction demo dataset (sample_data/real/, built by
-scripts/prepare_real_data.py) into the live pipeline.
+"""Replays the prepared real-data day (sample_data/real/) into the pipeline.
 
-Order of operations, and why:
-  1. Opening stock snapshot + demand baseline -> Postgres. The standard
-     "snapshot, then stream changes" bootstrap (the same idea as a CDC
-     tool's initial snapshot): the stream only carries *changes*, so the
-     starting position must exist before the first change is applied.
-  2. Every real order -> order.placed, every real inventory delta ->
-     warehouse.inventory.delta, interleaved in true event-time order.
-  3. The labelled injected faults (duplicates, malformed payloads...).
-  4. Two heartbeat events on a reserved WH-SYSTEM warehouse. A bounded
-     replay has no "next" event to push Spark's event-time watermark past
-     the last few orders' 2-minute fulfilment grace window, so without
-     them those orders would sit in join state forever (the same reason
-     stream processors offer idle-source heartbeats/punctuation).
+Steps:
+  1. Load opening stock and demand baselines into Postgres. The stream only
+     carries changes, so the starting stock must exist first.
+  2. Send orders and stock events to Kafka in event-time order.
+  3. Send the injected test faults (duplicates, malformed events, ...).
+  4. Send heartbeat events on a WH-SYSTEM warehouse. They advance Spark's
+     watermark past the last real orders so their join results are emitted.
 
-Timestamps are shifted so the replayed day ends at ~now (keeping data
-inside validation's future-skew bound and Spark's watermark). The shift is
-a whole multiple of 5 minutes so 5-minute tumbling windows group exactly
-the same events they would have on the original clock - which is what lets
-the report check streaming results against a batch recomputation.
+Timestamps are shifted so the day ends at the current time. The shift is a
+multiple of 5 minutes, so windows contain the same events as in the source
+data. Every id gets a per-run suffix so each run is independent.
 
-Every id gets a per-run suffix so re-running without a reset behaves like
-an independent batch of traffic instead of being deduped away.
-
-Usage (stack up, validator + Spark running):
+Usage:
     python scripts/load_real_data.py
 """
 
@@ -70,8 +58,7 @@ def pg_connect():
 
 
 def load_snapshot(opening_stock: list[dict], lookback_days: int) -> None:
-    """Upserts opening stock (SET, not +=: a snapshot is an absolute
-    position) and the real trailing-demand baseline."""
+    """Upserts opening stock (absolute values) and demand baselines."""
     conn = pg_connect()
     try:
         with conn.cursor() as cur:
@@ -110,8 +97,7 @@ def load_snapshot(opening_stock: list[dict], lookback_days: int) -> None:
 def build_producer(broker: str) -> KafkaProducer:
     return KafkaProducer(
         bootstrap_servers=broker,
-        # Pinned for the same reason as producers/: kafka-python-ng's
-        # automatic broker API-version probe is flaky against Redpanda.
+        # The client's version probe is unreliable against Redpanda.
         api_version=(3, 4, 1),
         key_serializer=lambda k: k.encode("utf-8"),
         linger_ms=20,
@@ -121,7 +107,7 @@ def build_producer(broker: str) -> KafkaProducer:
 def _shift(ts: str, shift: timedelta) -> str:
     parsed = datetime.fromisoformat(ts)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)  # source data is UK time, Dec = UTC
+        parsed = parsed.replace(tzinfo=timezone.utc)  # UK time in December is UTC
     return (parsed + shift).isoformat()
 
 
@@ -130,8 +116,7 @@ def _tag(value: str, nonce: str) -> str:
 
 
 def _event_id(key: str) -> str:
-    # inventory_events.event_id is a UUID column; derive it from the run-
-    # tagged idempotency key so a duplicate redelivery keeps the same id.
+    # Deterministic, so a duplicate delivery gets the same event_id.
     return str(uuid.uuid5(NAMESPACE, key))
 
 
@@ -153,7 +138,7 @@ def main() -> None:
     nonce = uuid.uuid4().hex[:8]
     started_at = datetime.now(timezone.utc)
 
-    # Shift by whole 5-minute windows (see module docstring).
+    # Shift by whole 5-minute windows so window boundaries are preserved.
     last_source_ts = max(
         datetime.fromisoformat(d["event_timestamp"]).replace(tzinfo=timezone.utc) for d in deltas
     )
@@ -199,11 +184,9 @@ def main() -> None:
         producer.send(DELTA_TOPIC, key=event.get("warehouse_id", "WH-UK"), value=_encode(event))
     producer.flush()
 
-    # Heartbeat: a matched order+fulfilment on WH-SYSTEM, 4.5 minutes past
-    # the last real event. Spark's watermark = max event time - 2 min, and an
-    # order is only declared unfulfilled once the watermark passes
-    # order time + 2-minute grace, so this releases every real order. The
-    # restock first keeps WH-SYSTEM's stock at exactly 0 afterwards.
+    # Heartbeat 4.5 minutes after the last event: enough to move the watermark
+    # past every real order's 2-minute grace period. The restock keeps
+    # WH-SYSTEM stock at 0.
     heartbeat_ts = (last_source_ts + shift + timedelta(minutes=4, seconds=30)).isoformat()
     hb_order_id = _tag("HEARTBEAT", nonce)
     for record in (

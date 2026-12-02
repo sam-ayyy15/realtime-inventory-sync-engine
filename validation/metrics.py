@@ -1,10 +1,4 @@
-"""Prometheus metrics for the validation/dedup layer.
-
-the project's "monitoring first" rule asks for lag, throughput, and error rate
-on every component. This is the component closest to the data quality
-gate, so its metrics double as the quality signal Prometheus alerts on
-(DLQ rate, completeness ratio) in addition to plain throughput.
-"""
+"""Validator metrics, served in Prometheus format at :8000/metrics."""
 
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
 

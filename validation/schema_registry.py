@@ -1,10 +1,7 @@
-"""Minimal Avro schema registry backed by Redis.
+"""Minimal Avro schema registry stored in Redis.
 
-Confluent Schema Registry is a separate JVM service; running it alongside
-Redpanda, Postgres, and Redis would blow the 6GB container memory budget on
-an 8GB dev laptop. This module gives the same register/fetch-by-id/
-compatibility-check semantics using the Redis instance we already run for
-idempotency, with none of the extra footprint.
+Provides register, fetch and backward-compatibility checks without running
+Confluent Schema Registry (a separate JVM service) on an 8 GB machine.
 """
 
 import json
@@ -40,9 +37,8 @@ class SchemaRegistry:
     def register_schema(self, subject: str, schema: dict) -> int:
         """Register `schema` for `subject`, enforcing backward compatibility.
 
-        Backward-compatible means: every field the previous schema required
-        still exists (any new field must carry a "default"), per the schema
-        evolution rule in the project guidelines.
+        Backward compatible means no field is removed and every new field has
+        a default.
         """
         previous = self.get_latest_schema(subject)
         if previous is not None:

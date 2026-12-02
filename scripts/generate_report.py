@@ -1,15 +1,10 @@
-"""Builds a self-contained HTML run report from a live pipeline run.
+"""Writes reports/pipeline_report.html for the latest run.
 
-The report is evidence, not decoration: every number on it is read back out
-of the running system (Postgres hot tier, the DLQ topic, the validator's
-Prometheus metrics, the serving API) and checked against what
-scripts/prepare_real_data.py said *before the run* should happen. A check
-can fail, and the page says so.
+Reads results from Postgres, the DLQ topic, the validator's metrics and the
+API, and compares them with the expected outcomes in manifest.json.
+The output is a single HTML file with no external dependencies.
 
-One HTML file, no external CSS/JS/fonts: it opens offline, can be attached
-to an email, and looks the same on an interviewer's laptop.
-
-Usage (right after scripts/load_real_data.py, while the pipeline is fresh):
+Usage (within 2 minutes of a run, while the API still reports fresh data):
     python scripts/generate_report.py            # writes reports/pipeline_report.html
 """
 
@@ -47,7 +42,7 @@ load_dotenv(ROOT / ".env")
 
 
 # --------------------------------------------------------------------------
-# Collecting evidence from the live system
+# Collecting results
 # --------------------------------------------------------------------------
 
 
@@ -112,8 +107,7 @@ def collect_postgres(run: dict) -> dict:
 
 
 def collect_dlq(run: dict) -> list[dict]:
-    """Reads the dead-letter topic directly - the ground truth for what was
-    quarantined and why - keeping only messages written during this run."""
+    """Reads DLQ messages written since this run started."""
     from kafka import KafkaConsumer, TopicPartition
 
     started_ms = int(datetime.fromisoformat(run["started_at"]).timestamp() * 1000)
@@ -175,7 +169,7 @@ def call_api(path: str) -> dict:
 
 
 # --------------------------------------------------------------------------
-# Checks: expected (written before the run) vs. actual (read from the system)
+# Checks: expected vs. actual
 # --------------------------------------------------------------------------
 
 
@@ -327,8 +321,7 @@ def risk_badge(days) -> str:
 
 
 def column_chart(buckets: list[tuple[str, int]], title: str) -> str:
-    """Single-series column chart as inline SVG with per-bar hover tooltips
-    and a table view. One series, so no legend - the title names it."""
+    """Inline SVG column chart with hover tooltips and a table view."""
     width, height, pad_l, pad_b, pad_t = 760, 220, 44, 28, 12
     plot_w, plot_h = width - pad_l - 8, height - pad_b - pad_t
     peak = max(v for _, v in buckets) or 1
@@ -379,7 +372,7 @@ def render(ctx: dict) -> str:
     rc = m["real_counts"]
 
     def name(pid: str) -> str:
-        # capwords, not str.title(): title() turns "CHILDREN'S" into "Children'S".
+        # capwords, because str.title() would turn "CHILDREN'S" into "Children'S".
         return string.capwords(products.get(pid, pid).lower())
 
     check_rows = "".join(
@@ -388,7 +381,7 @@ def render(ctx: dict) -> str:
         for c in checks
     )
 
-    # Unfulfilled orders, labelled with *why* each one is unfulfilled.
+    # Unfulfilled orders and the reason for each.
     injected = {f"{o}:{run['nonce']}" for o in m["injected"]["dropped_fulfilments"]}
     orders_by_id = {f"{o['order_id']}:{run['nonce']}": o for o in ctx["orders"]}
     unfulfilled_rows = ""
@@ -414,12 +407,7 @@ def render(ctx: dict) -> str:
 
     recs = ctx["reorder"]["body"] if ctx["reorder"]["status"] == 200 else []
     reorder_rows = ""
-    risk_mix = Counter(
-        "critical" if r["days_until_stockout"] is not None and r["days_until_stockout"] < 3
-        else "warning" if r["days_until_stockout"] is not None and r["days_until_stockout"] < 7
-        else "ok"
-        for r in recs
-    )
+    risk_mix = Counter(r["risk_level"] for r in recs)
     for r in recs[:12]:
         days = r["days_until_stockout"]
         days_text = "—" if days is None else f"{days:.1f}"
@@ -467,20 +455,18 @@ def render(ctx: dict) -> str:
     events = ctx["pg"]["events"]
     ingest_times = sorted(e["ingested_at"] for e in events)
     started = datetime.fromisoformat(run["started_at"])
-    # Wall time from the first replayed event to the last hot-tier write. It
-    # includes validation and Spark's JVM start-up, so it is not a latency
-    # figure - a per-event latency can't be measured from a bulk replay
-    # (ingested_at is the writing transaction's start time, shared by a batch).
+    # Time from replay start to the last write, including Spark start-up.
+    # This is total run time, not per-event latency.
     end_to_end_seconds = (ingest_times[-1] - started).total_seconds() if ingest_times else 0
     anomalies = ctx["pg"]["anomalies"]
 
     flow = [
         ("Source", f"{fmt_int(rc['orders'])} orders<br>{fmt_int(m['expected']['deltas_sent_from_source'])} stock changes", f"Real UCI transactions + {sum(m['injected']['faults_by_kind'].values())} injected faults"),
         ("Kafka (Redpanda)", "4 topics", "partitioned by warehouse_id"),
-        ("Validator", f"{fmt_int(len(events))} passed<br>{sum(dlq_counts.values())} to DLQ · {int(ctx['metrics'].get('validator_events_duplicate_total', 0))} dupes", "Avro → Great Expectations → Redis idempotency"),
+        ("Validator", f"{fmt_int(len(events))} passed<br>{sum(dlq_counts.values())} to DLQ · {int(ctx['metrics'].get('validator_events_duplicate_total', 0))} dupes", "Avro schema → business rules → Redis idempotency"),
         ("Spark Streaming", f"{fmt_int(ctx['pg']['window_rows'])} window rows<br>{len(anomalies)} anomalies", "upsert · 5-min windows · order↔fulfilment join"),
         ("Postgres hot tier", f"{fmt_int(len(ctx['pg']['current']))} stock positions", "idempotent upserts"),
-        ("FastAPI", "freshness-gated", "availability · stockout · reorder"),
+        ("FastAPI", "freshness-gated", "availability · reorder"),
     ]
     flow_html = '<div class="flow">' + '<div class="arrow" aria-hidden="true">→</div>'.join(
         f"<div class='stage'><div class='stage-name'>{E(n)}</div><div class='stage-num'>{v}</div><div class='muted small'>{E(d)}</div></div>"
@@ -695,7 +681,7 @@ def main() -> int:
     api_calls = [
         api_status,
         call_api(f"/inventory/{showcase}"),
-        call_api(f"/stockout-prediction/WH-UK/{showcase}"),
+        call_api("/reorder-recommendations?limit=1"),
     ]
 
     buckets_counter: Counter = Counter()

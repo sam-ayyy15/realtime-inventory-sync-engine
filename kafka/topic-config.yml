@@ -1,48 +1,38 @@
-# Reference topic configuration for the Redpanda broker. Topics are
-# created imperatively via `rpk topic create` during setup (see
-# docs/ARCHITECTURE.md); this file documents the intended config so the
-# two don't drift, and gives the exact `rpk` commands to apply it.
+# Kafka topics, created by scripts/run_pipeline.py.
 #
-# Partitioning: production the project guidelines guidance is "partition by
-# warehouse_id + timestamp" so each warehouse's events stay in order on
-# one partition while different warehouses parallelize across partitions.
-# This portfolio deployment runs a single-broker Redpanda on an 8GB
-# laptop, so every topic is created with 1 partition / replication 1 -
-# multiple consumers wouldn't gain anything from more partitions when
-# there's only one broker and one consumer instance per service. In a
-# multi-broker production deployment, bump partitions to roughly the
-# warehouse count (5 here) so each warehouse's traffic can be processed
-# in parallel by a consumer group.
+# Messages are keyed by warehouse_id, so each warehouse's events stay in
+# order within a partition. Locally there is one broker and one consumer,
+# so one partition is enough; in production, use about one partition per
+# warehouse.
 
 topics:
   warehouse.inventory.delta:
-    description: Raw inventory delta events from warehouse_producer.py and order_producer.py's fulfillment events.
+    description: Raw stock-change events (fulfilments, returns, restocks) from scripts/load_real_data.py.
     partitions: 1
     replication_factor: 1
     key: warehouse_id
     retention_ms: 604800000 # 7 days, matches the Postgres hot-tier window
 
   warehouse.inventory.delta.validated:
-    description: Output of validation/validator_service.py - schema + Great Expectations + idempotency checked.
+    description: Output of validation/validator_service.py - schema, business rules and idempotency checked.
     partitions: 1
     replication_factor: 1
     key: warehouse_id
     retention_ms: 604800000 # 7 days
 
   warehouse.inventory.delta.dlq:
-    description: Events that failed schema validation or a Great Expectations rule, with a reason attached.
+    description: Events that failed the schema or a business rule, with a reason attached.
     partitions: 1
     replication_factor: 1
     key: warehouse_id
     retention_ms: 2592000000 # 30 days - keep failures around long enough to investigate
 
   order.placed:
-    description: Simulated customer orders from order_producer.py, joined against warehouse.inventory.delta in Spark.
+    description: Real customer orders from scripts/load_real_data.py, joined against fulfilments in Spark.
     partitions: 1
     replication_factor: 1
     key: warehouse_id
     retention_ms: 604800000 # 7 days
 
-# Apply retention/cleanup changes to an already-created topic (does not
-# require recreating it):
+# To change retention on an existing topic:
 #   rpk topic alter-config warehouse.inventory.delta.dlq --set retention.ms=2592000000

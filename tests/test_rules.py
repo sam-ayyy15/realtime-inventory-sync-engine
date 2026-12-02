@@ -68,13 +68,7 @@ def test_recommended_reorder_quantity_never_negative():
 
 
 def test_reorder_priority_breaks_ties_among_already_oversold_products():
-    """Regression test: days_until_stockout floors quantity_on_hand at 0
-    before dividing, so every already-oversold product ties at exactly 0.0
-    under that key alone - found while reviewing /reorder-recommendations
-    output where the "top 10" turned out to be an arbitrary subset of 170
-    oversold products, not the 10 most urgent. The deepest deficit (most
-    negative quantity_on_hand) must sort first among ties.
-    """
+    """Among products with 0 days left, the largest shortfall comes first."""
     keys = [rules.reorder_priority(0.0, -2), rules.reorder_priority(0.0, -640), rules.reorder_priority(0.0, -10)]
     assert sorted(keys) == [
         rules.reorder_priority(0.0, -640),
@@ -92,8 +86,7 @@ def test_reorder_priority_not_at_risk_sorts_last():
 
 
 def test_effective_daily_demand_prefers_historical_baseline():
-    """A wholesale order of 48 units on the one replayed day must not be
-    read as "48 units/day" when 28 days of history say ~1.7/day."""
+    """One large order must not be read as daily demand."""
     rate, source = rules.effective_daily_demand(1.7, recent_total_sold=48, lookback_days=7)
     assert rate == 1.7
     assert source == "historical_baseline"

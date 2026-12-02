@@ -76,9 +76,11 @@
     "duplicates_dropped": 20,
     "dlq_by_reason": {
       "event_timestamp_too_far_in_future": 2,
-      "failed_great_expectations_check": 5,
       "invalid_json": 3,
-      "schema_validation_failed": 2
+      "quantity_out_of_range": 2,
+      "schema_validation_failed": 2,
+      "unknown_event_type": 2,
+      "zero_quantity": 1
     },
     "unfulfilled_order_ids": [
       "INV581483-001",

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastavro.validation import validate as avro_validate
 
-from validation.expectations import InventoryEventValidator
+from validation import event_rules
 from validation.idempotency import IdempotencyChecker
 from validation.schema_registry import SchemaCompatibilityError, SchemaRegistry
 
@@ -79,76 +79,73 @@ def test_idempotency_checker_detects_duplicate(redis_client):
     assert checker.is_new("key-2") is True
 
 
-def test_great_expectations_catches_null_required_field(valid_event):
-    validator = InventoryEventValidator()
+RULES = event_rules.load_rules()
+
+
+def _reasons(events: list[dict]) -> list[str]:
+    return [reason for _, reason in event_rules.validate_batch(events, RULES).invalid_events]
+
+
+def test_valid_event_passes(valid_event):
+    result = event_rules.validate_batch([valid_event], RULES)
+    assert result.valid_events == [valid_event]
+    assert result.invalid_events == []
+
+
+def test_rejects_null_required_field(valid_event):
     bad_event = copy.deepcopy(valid_event)
     bad_event["warehouse_id"] = None
-
-    result = validator.validate_batch([valid_event, bad_event])
-    assert len(result.valid_events) == 1
-    assert len(result.invalid_events) == 1
+    assert _reasons([valid_event, bad_event]) == ["missing_required_field"]
 
 
-def test_great_expectations_catches_invalid_event_type(valid_event):
-    validator = InventoryEventValidator()
+def test_rejects_unknown_event_type(valid_event):
     bad_event = copy.deepcopy(valid_event)
-    bad_event["event_type"] = "not_a_real_type"
-
-    result = validator.validate_batch([valid_event, bad_event])
-    assert len(result.valid_events) == 1
-    assert len(result.invalid_events) == 1
+    bad_event["event_type"] = "transfer"
+    assert _reasons([valid_event, bad_event]) == ["unknown_event_type"]
 
 
-def test_great_expectations_catches_zero_delta_quantity(valid_event):
-    validator = InventoryEventValidator()
+def test_rejects_zero_delta_quantity(valid_event):
     bad_event = copy.deepcopy(valid_event)
     bad_event["delta_quantity"] = 0
+    assert _reasons([valid_event, bad_event]) == ["zero_quantity"]
 
-    result = validator.validate_batch([valid_event, bad_event])
-    assert len(result.valid_events) == 1
-    assert len(result.invalid_events) == 1
+
+def test_rejects_implausibly_large_quantity(valid_event):
+    """The source data contains a real 80,995-unit entry error."""
+    bad_event = copy.deepcopy(valid_event)
+    bad_event["delta_quantity"] = -80995
+    assert _reasons([valid_event, bad_event]) == ["quantity_out_of_range"]
+
+
+def test_accepts_quantity_exactly_at_the_limit(valid_event):
+    event = copy.deepcopy(valid_event)
+    event["delta_quantity"] = RULES["delta_quantity"]["max"]
+    assert _reasons([event]) == []
+
+
+def test_rejects_unparseable_timestamp(valid_event):
+    bad_event = copy.deepcopy(valid_event)
+    bad_event["event_timestamp"] = "yesterday-ish"
+    assert _reasons([bad_event]) == ["invalid_timestamp"]
 
 
 def test_rejects_event_timestamp_too_far_in_the_future(valid_event):
-    """Regression test: Spark's watermark advances off the max event_ts it
-    has ever seen, with no per-key isolation, so a single clock-skewed
-    event silently poisoned window-based anomaly detection for every
-    warehouse/product until real time caught up to the bogus watermark -
-    found via adversarial testing (docs/TROUBLESHOOTING.md, scenario 10).
-    Rejecting implausible future timestamps here keeps them out of Spark
-    entirely.
-    """
-    validator = InventoryEventValidator()
     skewed_event = copy.deepcopy(valid_event)
-    skewed_event["event_timestamp"] = (
-        datetime.now(timezone.utc) + timedelta(hours=6)
-    ).isoformat()
-
-    result = validator.validate_batch([valid_event, skewed_event])
-    assert len(result.valid_events) == 1
-    assert len(result.invalid_events) == 1
-    assert result.invalid_events[0][1] == "event_timestamp_too_far_in_future"
+    skewed_event["event_timestamp"] = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
+    assert _reasons([valid_event, skewed_event]) == ["event_timestamp_too_far_in_future"]
 
 
 def test_accepts_event_timestamp_within_skew_tolerance(valid_event):
-    """A few seconds/minutes of real-world clock drift between producers
-    must not be rejected - only implausible skew should be."""
-    validator = InventoryEventValidator()
+    """Small clock drift between producers is allowed."""
     slightly_skewed = copy.deepcopy(valid_event)
-    slightly_skewed["event_timestamp"] = (
-        datetime.now(timezone.utc) + timedelta(minutes=1)
-    ).isoformat()
-
-    result = validator.validate_batch([slightly_skewed])
-    assert len(result.valid_events) == 1
-    assert len(result.invalid_events) == 0
+    slightly_skewed["event_timestamp"] = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    assert _reasons([slightly_skewed]) == []
 
 
-def test_great_expectations_completeness_gate_trips_on_mostly_bad_batch(valid_event):
-    validator = InventoryEventValidator()
+def test_completeness_gate_trips_on_mostly_bad_batch(valid_event):
     bad_event = copy.deepcopy(valid_event)
     bad_event["warehouse_id"] = None
 
-    result = validator.validate_batch([bad_event, bad_event, bad_event, valid_event])
+    result = event_rules.validate_batch([bad_event, bad_event, bad_event, valid_event], RULES)
     assert result.completeness_ratio == 0.25
     assert result.meets_completeness_gate is False

@@ -6,13 +6,6 @@ def test_safe_decode_json_accepts_valid_object():
 
 
 def test_safe_decode_json_rejects_invalid_json_without_raising():
-    """Regression test: kafka-python's own deserializer callback used to
-    do this json.loads() call, and an exception there crashes the
-    consumer's internal fetch loop - not catchable from our message loop,
-    and the bad offset never gets marked consumed, so the same poison-pill
-    message crashes the validator again on every restart. Decoding here
-    instead means a bad message can be routed to the DLQ and skipped.
-    """
     assert _safe_decode_json(b"this is not json at all {{{") is None
 
 
@@ -25,8 +18,7 @@ def test_safe_decode_json_rejects_non_utf8_bytes():
 
 
 def test_safe_decode_json_rejects_top_level_non_object():
-    """A valid JSON array or scalar at the top level isn't a usable event -
-    it has no .get()/[] access for "warehouse_id" etc downstream."""
+    """Only JSON objects are valid events."""
     assert _safe_decode_json(b"[1, 2, 3]") is None
     assert _safe_decode_json(b'"just a string"') is None
     assert _safe_decode_json(b"42") is None

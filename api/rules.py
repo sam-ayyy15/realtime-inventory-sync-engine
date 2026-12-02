@@ -1,8 +1,7 @@
-"""Rule-based stockout/reorder math - no ML models, per the project guidelines ("this is
-a Data Engineering project, not Data Science"). Everything here is a
-textbook (s, S) inventory-policy formula: a trailing-window average
-consumption rate, linearly extrapolated to "days until empty," and a
-classic reorder-point calculation (lead-time demand + safety stock).
+"""Reorder and stockout rules.
+
+Standard inventory formulas: average daily demand, days of stock left, and
+reorder point = lead-time demand + safety stock.
 """
 
 from __future__ import annotations
@@ -15,11 +14,7 @@ DEFAULT_SAFETY_STOCK_DAYS = 3
 
 
 def avg_daily_consumption(total_sold_quantity: float, lookback_days: int) -> float:
-    """Average units sold per day over the trailing window.
-
-    A simple trailing average, not a forecast model: easy to explain and
-    good enough to drive a reorder threshold for a portfolio-scale system.
-    """
+    """Average units sold per day over the lookback window."""
     if lookback_days <= 0:
         return 0.0
     return max(total_sold_quantity, 0.0) / lookback_days
@@ -28,12 +23,10 @@ def avg_daily_consumption(total_sold_quantity: float, lookback_days: int) -> flo
 def effective_daily_demand(
     baseline_daily_demand: float | None, recent_total_sold: float, lookback_days: int
 ) -> tuple[float, str]:
-    """Picks the demand rate reorder/stockout maths should use, and says which.
+    """Returns the daily demand to use and where it came from.
 
-    Prefers the batch-computed historical baseline (demand_baseline table):
-    a few hours of hot-tier sales are far too lumpy to extrapolate from for
-    a wholesale catalogue. Falls back to the hot tier's own trailing average
-    only for SKUs with no history (new products), so they're still covered.
+    Prefers the historical baseline, since a few hours of sales are too
+    noisy to extrapolate. Products without history fall back to recent sales.
     """
     if baseline_daily_demand is not None and baseline_daily_demand > 0:
         return float(baseline_daily_demand), "historical_baseline"
@@ -41,12 +34,7 @@ def effective_daily_demand(
 
 
 def days_until_stockout(quantity_on_hand: int, daily_consumption: float) -> float | None:
-    """Linear extrapolation of current stock against the consumption rate.
-
-    Returns None when there's no measurable consumption - "not at risk,"
-    not "infinite days," since a flat depletion rate of zero says nothing
-    about the future.
-    """
+    """Days until stock runs out at the current rate, or None with no demand."""
     if daily_consumption <= 0:
         return None
     return max(quantity_on_hand, 0) / daily_consumption
@@ -67,7 +55,7 @@ def reorder_point(
     lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
     safety_stock_days: int = DEFAULT_SAFETY_STOCK_DAYS,
 ) -> float:
-    """Classic ROP = lead-time demand + safety stock."""
+    """Reorder point = lead-time demand + safety stock."""
     return daily_consumption * (lead_time_days + safety_stock_days)
 
 
@@ -83,14 +71,10 @@ def needs_reorder(
 
 
 def reorder_priority(days_remaining: float | None, quantity_on_hand: int) -> tuple[float, int]:
-    """Sort key for ranking reorder urgency, most urgent first.
+    """Sort key, most urgent first.
 
-    days_until_stockout alone isn't enough: it floors quantity_on_hand at 0
-    before dividing, so every already-oversold product ties at exactly 0.0
-    regardless of how oversold it is (a -2 and a -640 product score the
-    same). Breaking that tie by quantity_on_hand ascending puts the deepest
-    deficits first instead of leaving "top N" to whatever order the DB
-    query happened to return them in.
+    Ties on days remaining (e.g. several products at 0) are broken by
+    quantity on hand, so the largest shortfall comes first.
     """
     return (days_remaining if days_remaining is not None else float("inf"), quantity_on_hand)
 
@@ -101,12 +85,7 @@ def recommended_reorder_quantity(
     lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
     safety_stock_days: int = DEFAULT_SAFETY_STOCK_DAYS,
 ) -> int:
-    """Units to order to bring stock back up to the reorder point.
-
-    Brings stock up to exactly the reorder point rather than some larger
-    target level: a minimal, easily-justified policy ("order enough to
-    cover lead time + safety stock") rather than an arbitrary buffer.
-    """
+    """Units needed to bring stock back up to the reorder point."""
     if daily_consumption <= 0:
         return 0
     target = reorder_point(daily_consumption, lead_time_days, safety_stock_days)

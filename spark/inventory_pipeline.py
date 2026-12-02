@@ -1,16 +1,10 @@
-"""Main Spark Structured Streaming job.
+"""Spark Structured Streaming job.
 
-Three independent streaming queries share the same two Kafka topics:
-  1. raw upsert      - every validated delta -> inventory_events + a running
-                        increment of inventory_current. No windowing: this
-                        is the "what is the stock right now" path and can't
-                        wait for a window to close.
-  2. window aggregate - 5-minute tumbling windows (2-minute watermark for
-                        late data) per warehouse/product, feeding rule-based
-                        volume-spike anomaly detection.
-  3. stream join      - order.placed left-joined against the "sale" delta
-                        events that should follow it, to catch orders the
-                        warehouse never fulfilled.
+Runs three queries over the validated stock events and the order stream:
+  1. Raw upsert: writes each event and updates current stock immediately.
+  2. Window aggregate: 5-minute tumbling windows per warehouse/product,
+     checked for volume spikes.
+  3. Fulfilment join: flags orders with no fulfilment within 2 minutes.
 
 Submit with:
   spark-submit --master local[2] --conf spark.driver.memory=1g \\
@@ -45,9 +39,7 @@ WAREHOUSE_DELTA_SCHEMA = StructType(
         StructField("delta_quantity", IntegerType(), nullable=False),
         StructField("event_type", StringType(), nullable=False),
         StructField("event_timestamp", StringType(), nullable=False),
-        # Optional (Avro default null): set only on fulfillment "sale"
-        # events, so the join below can match an order to *its own*
-        # fulfillment instead of guessing by warehouse+product+quantity.
+        # Set only on fulfilment events; used by the order join.
         StructField("order_id", StringType(), nullable=True),
     ]
 )
@@ -104,10 +96,7 @@ def run_raw_upsert_query(warehouse_delta_df):
         def _write():
             conn = get_postgres_connection()
             try:
-                # foreachBatch is at-least-once: a redelivered event must be
-                # rejected here AND excluded from the running-stock delta, or
-                # inventory_current double-counts it even though
-                # inventory_events correctly de-dupes the row.
+                # Only newly inserted events update stock (foreachBatch is at-least-once).
                 inserted_keys = upsert_inventory_events(conn, rows)
                 net_deltas = compute_net_deltas(rows, inserted_keys)
                 apply_inventory_current_deltas(conn, net_deltas)
@@ -167,23 +156,12 @@ def run_window_aggregate_query(warehouse_delta_df):
 
 
 def run_fulfillment_join_query(order_df, warehouse_delta_df):
-    """Left-joins every order to the fulfillment ("sale") delta that should
-    follow it within JOIN_FULFILLMENT_GRACE; orders left unmatched once the
-    watermark closes their grace window are unfulfilled.
+    """Flags orders with no matching fulfilment within JOIN_FULFILLMENT_GRACE.
 
-    Why join on order_id rather than (warehouse, product, quantity): the
-    original quantity-matching heuristic had no way to tell which sale
-    belonged to which order. Replaying real retail data exposed both
-    failure modes - two customers ordering the same SKU and quantity
-    minutes apart let one fulfillment "satisfy" both orders (missed
-    anomaly), and a split shipment (2 events summing to the order
-    quantity) matched neither (false anomaly). order_id was added to the
-    delta schema as an optional field (backward compatible: old producers
-    keep working, their sales simply never match an order).
-
-    The time-range condition stays even with an equality key: Spark needs
-    it to know when an order's state can be dropped and its unmatched row
-    emitted - without it, join state would grow forever.
+    Orders are matched on order_id; matching on product and quantity paired
+    orders with the wrong fulfilments. The time bound is still required so
+    Spark knows when it can drop an order's join state and emit it as
+    unmatched.
     """
     orders = order_df.withWatermark("order_ts", WATERMARK_LATENESS)
     sales = (
@@ -225,9 +203,7 @@ def run_fulfillment_join_query(order_df, warehouse_delta_df):
     return (
         unmatched.writeStream.foreachBatch(process_batch)
         .option("checkpointLocation", "/tmp/spark-checkpoints/fulfillment-join")
-        # Stream-stream outer joins only support append mode: an unmatched
-        # left row is only emitted once the watermark proves no late-arriving
-        # match is still possible, so it's never revisited/updated after that.
+        # Outer stream-stream joins only support append mode.
         .outputMode("append")
         .start()
     )
@@ -249,8 +225,7 @@ def run() -> None:
         run_window_aggregate_query(warehouse_delta_df),
         run_fulfillment_join_query(order_df, warehouse_delta_df),
     ]
-    # Marker line scripts/run_pipeline.py waits for (Spark's own INFO logs
-    # are silenced by setLogLevel("WARN") above).
+    # scripts/run_pipeline.py waits for this line.
     print(f"streaming queries started: {[q.id for q in queries]}", flush=True)
 
     for q in queries:

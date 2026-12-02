@@ -3,67 +3,73 @@
 ## Data flow
 
 ```
-producers/                validation/                  spark/                      postgres / duckdb / minio        api/
-warehouse_producer.py  ─┐                                                          ┌─ inventory_events (hot)
-order_producer.py      ─┼─▶ warehouse.inventory.delta ─▶ validator_service.py ─┬──▶ │  warehouse.inventory.delta.validated
-                         │   (Redpanda topic)              schema + GE +       │    │
-                         │                                 idempotency check  │    │  ──▶ inventory_pipeline.py (Spark)
-                         │                                       │            │    │        │  raw upsert ────────────▶ inventory_events,
-                         │                                       ▼            │    │        │                          inventory_current
-                         │                            warehouse.inventory     │    │        │  5-min tumbling window ─▶ inventory_window_aggregates
-                         │                            .delta.dlq (failures)   │    │        │       │
-                         └─ order.placed ─────────────────────────────────────┘    │        │       ▼ rule-based anomaly detection
-                                                                                    │        │  stream join (order vs sale event) ─▶ inventory_anomalies
-                                                                                    │        │
-                                                                              airflow/dags/cleanup_dag.py (daily)
-                                                                                    │  hot (Postgres, 7d) ──▶ warm (DuckDB, 30d) ──▶ cold (MinIO Parquet, 1y+)
-                                                                                    │
-                                                                              api/app.py (FastAPI) reads inventory_current / inventory_events / inventory_anomalies
-                                                                                    │  gated by pipeline-wide freshness (max(ingested_at), <120s)
+ sample_data/real/            validation/                 spark/                      postgres/            api/
+ (UCI Online Retail II)
 
-monitoring/ (Prometheus + Grafana) scrapes: validator metrics, Redpanda's native metrics, postgres-exporter (custom freshness/anomaly queries), the API's own request metrics.
-dbt/ (sources + 2 marts + schema tests) runs against Postgres directly, for lineage/quality documentation on top of the hot tier.
+ load_real_data.py ──▶ warehouse.inventory.delta ──▶ validator_service.py
+   │                     (Kafka topic)                1. Avro schema check
+   │                                                  2. business rules (event_rules.py)
+   │                                                  3. Redis idempotency key
+   │                                                     │                │
+   │                                              pass   ▼          fail  ▼
+   │                          warehouse.inventory.delta.validated    warehouse.inventory.delta.dlq
+   │                                                     │
+   │                                                     ▼
+   │                                     inventory_pipeline.py (Spark Structured Streaming)
+   │                                       ├─ raw upsert ────────────────▶ inventory_events, inventory_current
+   │                                       ├─ 5-min tumbling windows ────▶ inventory_window_aggregates
+   │                                       │     └─ volume-spike rule ───▶ inventory_anomalies
+   └──────────▶ order.placed ─────────────▶└─ order ↔ fulfilment join ──▶ inventory_anomalies (unfulfilled_order)
+                                                                                 │
+                                                                                 ▼
+                                                                         app.py (FastAPI)
+                                                                         freshness gate: 503 if data > 120 s old
 ```
 
-## The six layers, and why each piece was chosen
+Five containers: Redpanda, Redis, Spark, Postgres, API. The validator runs on the host.
 
-1. **Ingestion** - Redpanda instead of Apache Kafka. Same wire protocol (so the producer/consumer code and the "why partition by warehouse_id" interview answer don't change), but no ZooKeeper process and no separate JVM heap - meaningful on an 8GB dev laptop. Two Kafka listeners are configured (`internal` on `redpanda:9092` for containers, `external` on `localhost:19092` for host processes) because Kafka clients reconnect to whatever address the broker *advertises*, not the address they originally dialed.
+## Each layer, and why it was chosen
 
-2. **Validation & Dedup** ([validation/](../validation/)) - a hand-rolled, Redis-backed Avro schema registry (register/fetch-by-id/backward-compatibility-check) instead of Confluent Schema Registry, again to avoid a second JVM service. The validator checks each event's shape against the registered schema (via `fastavro.validate`), runs Great Expectations business rules on the surviving batch, then checks Redis for the idempotency key before forwarding. Anything that fails goes to a DLQ topic with a reason instead of crashing the service.
+1. **Ingestion: Redpanda.** It speaks the Kafka protocol, so the code and the partitioning story are standard Kafka. It needs no ZooKeeper and no separate JVM heap, which matters on an 8 GB laptop. It has two listeners: `redpanda:9092` for containers and `localhost:19092` for host processes. Kafka clients reconnect to whatever address the broker *advertises*, so one address can't serve both.
 
-3. **Stream Processing** ([spark/](../spark/)) - Spark Structured Streaming, running in a Linux container rather than natively on Windows. PySpark needs `winutils.exe`/`hadoop.dll` to manage local checkpoint directories on Windows, which it doesn't ship; running it in a container sidesteps that entirely and matches how Spark actually runs in production (containers/K8s/EMR) anyway. Three concurrent queries share the same two topics: a non-windowed raw upsert (current stock can't wait for a window to close), a 5-minute tumbling-window aggregate feeding rule-based anomaly detection, and a stream-stream join between `order.placed` and the "sale" delta events that should follow each order.
+2. **Validation & dedup** ([validation/](../validation/)). Cheapest check first:
+   - The Avro schema check catches missing fields and wrong types.
+   - The business rules come next ([event_rules.py](../validation/event_rules.py), thresholds in [validation_rules.yml](../validation/validation_rules.yml)).
+   - Last is the Redis idempotency check (`SET NX` on the event's idempotency key).
 
-4. **Multi-Tier Storage** ([postgres/](../postgres/), [duckdb/](../duckdb/), [airflow/](../airflow/)) - hot tier in Postgres (7 days, indexed for point lookups), warm tier in DuckDB (30 days, columnar, good for analytics_queries.sql), cold tier as Parquet in MinIO (S3-compatible, stands in for real S3 with no cloud cost). `airflow/dags/cleanup_dag.py` runs daily, tiering hot→warm→cold with idempotent, `ON CONFLICT`-safe writes at each hop. Airflow itself runs as a single `airflow standalone` container (SQLite metadata, SequentialExecutor) rather than the full webserver+scheduler+triggerer+Postgres+Redis stack - that's the right tradeoff for demonstrating orchestration, not production task concurrency, on this hardware budget.
+   Every failure goes to a dead-letter topic with a specific reason, and the validator never crashes on bad input. The schema registry is a small Redis-backed one that enforces backward compatibility. Confluent's would be a second JVM service.
 
-5. **Quality & Monitoring** ([monitoring/](../monitoring/), [dbt/](../dbt/)) - Great Expectations gates events before they're considered "validated" (layer 2); Prometheus + Grafana monitor the running system (throughput, DLQ rate, pipeline freshness, anomaly rate, Postgres connections) via custom metrics in the validator, Redpanda's own native `/metrics` endpoint, and postgres-exporter custom queries. dbt runs directly against Postgres from the host (no extra container needed) for a lineage graph and schema tests over the hot tier.
+3. **Stream processing: Spark Structured Streaming** ([spark/](../spark/)), in a Linux container. On Windows, PySpark needs `winutils.exe` for checkpoints, and containers are how Spark runs in production anyway. Three queries run concurrently:
+   - **Raw upsert.** Current stock can't wait for a window to close.
+   - **5-minute tumbling windows** with a 2-minute watermark, feeding a fixed-threshold volume-spike rule.
+   - **A stream-stream join** between `order.placed` and fulfilment events, matched on `order_id`. An order with no fulfilment within 2 minutes is flagged.
 
-6. **Serving** ([api/](../api/)) - FastAPI, also containerized. Every data-serving endpoint checks pipeline-wide freshness (`max(ingested_at)` across `inventory_events`, not any single row's `last_updated`) before answering, and returns `503` rather than silently serving stale numbers - the same signal the `PipelineFreshnessStale` Prometheus alert watches, enforced as a hard gate here instead of just a page. Stockout prediction and reorder recommendations are both plain rule-based math (trailing-average consumption rate, linear extrapolation, classic reorder-point formula) - this is a data engineering portfolio project, not a data science one, so there are deliberately no ML models anywhere in the pipeline.
+4. **Storage: Postgres** ([postgres/schema.sql](../postgres/schema.sql)), the hot tier. Every write is an idempotent upsert. `demand_baseline` holds each product's real 28-day demand (batch-computed) for reorder maths.
 
-## Hardware-driven decisions, summarized
+5. **Serving: FastAPI** ([api/](../api/)). It exposes availability per warehouse and per product, plus reorder recommendations with a risk level. Every data endpoint checks pipeline freshness first and returns `503` rather than stale stock. Reorder maths is a textbook formula (reorder point = lead-time demand + safety stock), with no ML.
 
-| Decision | Why |
-|---|---|
-| Redpanda instead of Kafka | No ZooKeeper/JVM heap |
-| Hand-rolled Redis-backed schema registry | No second JVM service |
-| Spark in a Linux container | Avoids Windows winutils requirement entirely |
-| Airflow `standalone` (SQLite, SequentialExecutor) | Avoids a second Postgres + Redis + 3 extra services |
-| Redpanda's native metrics endpoint | No separate Kafka exporter |
-| dbt run from host venv, not a container | Postgres is already reachable on `localhost:5432`; no value in a 6th Python runtime |
-
-All container memory limits are caps, not reservations - actual usage across all 11 containers (Redpanda, Postgres, Redis, Spark, MinIO, Airflow, Prometheus, Grafana, postgres-exporter, API) measured well under the 6GB budget with everything running simultaneously (see docs/TROUBLESHOOTING.md history for measured numbers at each phase).
+6. **Proof: the run report** ([scripts/generate_report.py](../scripts/generate_report.py)). `prepare_real_data.py` writes down the expected outcome of every real anomaly and injected fault *before* the run. The report reads actual results back from Postgres, the DLQ, validator metrics and the API, then compares the two. It also recomputes every stock level and every 5-minute window in batch, to cross-check the streaming results.
 
 ## Why partition by `warehouse_id`
 
-Keeps all events for one warehouse in order on a single Kafka partition, which the Spark job's per-warehouse windowed aggregates and the order/inventory stream join both rely on (a stream-stream join needs both sides' relevant rows to actually arrive in a deterministic, joinable order within the watermark window). Different warehouses parallelize across partitions/consumers.
+Kafka keeps order only within a partition. Keying by `warehouse_id` keeps each warehouse's events in order, which per-warehouse stock updates and windows rely on, while different warehouses can be processed in parallel. Locally there's one broker, so each topic has one partition. In production you'd use about one partition per warehouse.
 
-## Why 5-minute tumbling windows with a 2-minute watermark
+## Why 5-minute windows and a 2-minute watermark
 
-5 minutes balances anomaly-detection responsiveness against having enough events per window to make a volume-spike threshold meaningful at this data volume. The 2-minute watermark allows for modest network/producer lateness without holding the window open indefinitely - matches the project's "freshness < 2min" quality bar, so a window closes right around the same staleness threshold the serving layer (layer 6) and the Prometheus alert (layer 5) are also watching.
+Five minutes is long enough to hold enough events for a volume-spike threshold to mean something, and short enough to react quickly. The 2-minute watermark tolerates normal producer and network lateness without holding windows open forever. It matches the 2-minute freshness bar the API enforces.
 
-## Why three storage tiers
+## Why idempotency keys + Redis, not just Kafka's exactly-once
 
-Point lookups on recent data ("is this SKU in stock right now") need an index and low latency - Postgres. Analytical queries over weeks of history ("daily movement per warehouse") don't need an index on every column and benefit from columnar scan performance - DuckDB. Year-plus retention for compliance/audit doesn't need to be queried often or quickly - cheap, durable object storage as Parquet. Tiering keeps the hot tier small (fast, cheap to back up) without throwing away history.
+Kafka transactions cover retries *inside* Kafka, but the write to Postgres is a different system. Spark's `foreachBatch` is at-least-once. The chain is idempotent end to end because of two things together:
+- the validator checks a Redis idempotency key before forwarding an event
+- every Postgres write is an `ON CONFLICT` upsert keyed by the event id
 
-## Why idempotency keys + Redis, not just Kafka's exactly-once semantics
+The demo proves it: it re-sends 20 events, and none is counted twice.
 
-Kafka transactions cover producer retries within Kafka, but the actual *write* (to Postgres, to DuckDB) is a separate system with its own retry semantics (Spark's `foreachBatch` is at-least-once). An idempotency key checked against Redis before the validator forwards an event, plus `ON CONFLICT DO NOTHING`/`DO UPDATE` upserts at every downstream write, makes the whole chain idempotent end-to-end regardless of which stage retries.
+## Why only one storage tier
+
+The original design had three tiers: Postgres for 7 days, DuckDB for 30, and Parquet on S3 for a year or more, moved by a daily Airflow job. A one-day replay never produces data old enough to tier, so all of that sat unused. It was removed to keep the project focused (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md), "Simplifying the project"). In production, a daily job would export rows older than 7 days to Parquet on S3 and delete them from Postgres. The idempotent-write pattern above is what makes such a job safe to retry.
+
+## Memory
+
+Measured during a run: Spark ~950 MB, Redpanda ~120 MB, Postgres ~50 MB, API ~45 MB, Redis ~15 MB. That's about 1.2 GB in total, well inside Docker's default ~3.5 GB on an 8 GB Windows laptop. Every container also has a hard memory cap in `docker-compose.yml`.

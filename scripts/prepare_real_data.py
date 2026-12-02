@@ -1,32 +1,16 @@
-"""Builds the demo dataset from REAL e-commerce transactions.
+"""Builds the demo dataset (sample_data/real/) from real transactions.
 
-Source: "Online Retail II", UCI Machine Learning Repository (dataset 502) -
-every transaction of a UK-based online retailer, Dec 2009 - Dec 2011.
-Chen, D. (2012). DOI 10.24432/C5CG6D. Licensed CC BY 4.0, which allows
-redistributing this derived slice with attribution (see manifest.json).
+Source: Online Retail II, UCI Machine Learning Repository (dataset 502),
+Chen, D. (2012), DOI 10.24432/C5CG6D, licensed CC BY 4.0.
 
-What is real vs. derived vs. injected - stated explicitly because no public
-dataset publishes per-warehouse stock levels, and an interviewer will ask:
+Real:     order lines, cancellations (returns), stock write-offs
+          (adjustments) and the data's own errors.
+Derived:  warehouse (from customer country), fulfilment delay (10-90 s)
+          and opening stock (day's demand plus N days of cover based on
+          real 28-day demand). No public dataset has warehouse stock levels.
+Injected: a small labelled set of faults for the validator and join to catch.
 
-  REAL      every order line (invoice, product code + name, quantity,
-            minute-resolution timestamp, customer, country), every
-            cancellation (-> "return" event) and stock write-off
-            (-> "adjustment" event), and the dataset's own data-quality
-            errors (e.g. the 80,995-unit order on 2011-12-09).
-  DERIVED   warehouse_id   - the retailer ships from one site; customers are
-                             routed to a regional fulfilment centre by
-                             country (see WAREHOUSE_BY_REGION).
-            fulfilment lag - the data has invoice time, not pick/ship time;
-                             each fulfilment confirms 10-90s after its order.
-            opening stock  - modelled per warehouse/SKU as the replay day's
-                             own demand plus N days of cover of that SKU's
-                             REAL trailing-28-day demand (a standard
-                             days-of-cover policy; N varies per SKU).
-  INJECTED  a small, labelled set of faults (dropped fulfilments, duplicate
-            redeliveries, malformed messages) so every safety net in the
-            pipeline has something to catch. Expected outcomes are written
-            to manifest.json *before* the run, so the report can check
-            expected vs. actual instead of just printing whatever happened.
+Expected outcomes are written to manifest.json for the run report to check.
 
 Usage:
     python scripts/prepare_real_data.py                  # downloads ~45MB once
@@ -58,10 +42,8 @@ RAW_ZIP = ROOT / "data" / "raw" / "online_retail_II.zip"
 OUT_DIR = ROOT / "sample_data" / "real"
 SOURCE_URL = "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
 
-# Real product codes are 5 digits plus an optional variant letter (85123A).
-# Everything else in StockCode is a non-inventory line - POST (postage),
-# DOT (dotcom postage), M (manual), BANK CHARGES, AMAZONFEE, gift vouchers -
-# and must never touch stock levels.
+# Product codes are 5 digits plus optional variant letters (85123A). Other
+# codes (postage, fees, vouchers, manual entries) aren't stock items.
 PRODUCT_CODE = re.compile(r"^\d{5}[A-Za-z]{0,2}$")
 
 EU_COUNTRIES = {
@@ -75,8 +57,7 @@ UK_AND_IRELAND = {"United Kingdom", "EIRE", "Channel Islands"}
 SEED = 20111209
 NAMESPACE = uuid.UUID("5d1f7c0e-3f6b-4f8e-9a51-0c2b7a1d9e42")
 
-# Fault-injection volumes: small on purpose, each one demonstrates a
-# specific safety net and has exactly one expected outcome.
+# Number of each injected fault.
 DROPPED_FULFILMENTS = 10
 DUPLICATE_REDELIVERIES = 20
 
@@ -92,8 +73,7 @@ def warehouse_for(country: str) -> str:
 
 
 def _stable_fraction(*parts: str) -> float:
-    """Deterministic pseudo-random number in [0, 1) - same input, same output
-    on every machine, so the dataset is byte-for-byte reproducible."""
+    """Deterministic number in [0, 1), so the dataset is reproducible."""
     digest = hashlib.sha256("|".join(parts).encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
 
@@ -191,9 +171,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
                 }
             )
         elif r["quantity"] != 0:
-            # Cancelled invoice line -> goods come back into stock; a
-            # negative non-cancellation line is a real stock write-off
-            # (damaged / lost / found) recorded by the retailer.
+            # Cancellations return stock; other negative lines are write-offs.
             event_type = "return" if is_cancellation else "adjustment"
             delta = abs(r["quantity"]) if is_cancellation else r["quantity"]
             key = f"{event_type}:{line_ref}"
@@ -212,14 +190,12 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
 
     rng = random.Random(SEED)
 
-    # --- Real data-quality failures: the validator must reject these ------
+    # Real data errors the validator must reject.
     real_dq_rejects = [d for d in deltas if abs(d["delta_quantity"]) > max_valid_quantity]
     real_dq_keys = {d["idempotency_key"] for d in real_dq_rejects}
 
-    # --- Injected fault 1: fulfilments that never arrive ------------------
-    # Simulates a WMS webhook outage. Chosen from orders whose fulfilment
-    # would otherwise be valid, and not in the last 15 minutes of the day,
-    # so each one has a clear, single expected outcome.
+    # Fault: fulfilments that never arrive (excluding the last 15 minutes,
+    # so each is clearly past its grace period).
     last_ts = max(datetime.fromisoformat(o["order_timestamp"]) for o in orders)
     droppable = [
         d
@@ -234,7 +210,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
     real_dq_order_ids = {d["order_id"] for d in real_dq_rejects if d.get("order_id")}
     expected_unfulfilled = sorted({d["order_id"] for d in dropped} | real_dq_order_ids)
 
-    # --- Injected faults 2-6: things the validator must catch -------------
+    # Faults the validator must catch.
     valid_sales = [d for d in deltas if d["event_type"] == "sale" and d["idempotency_key"] not in real_dq_keys]
     template = dict(valid_sales[0])
     faults: list[dict] = []
@@ -248,9 +224,9 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
         faults.append({"kind": "missing_required_field", "expected": "dlq:schema_validation_failed", "event": e})
     for i in range(2):
         e = dict(template, event_type="transfer", idempotency_key=f"FAULT-unknown-type-{i}")
-        faults.append({"kind": "unknown_event_type", "expected": "dlq:failed_great_expectations_check", "event": e})
+        faults.append({"kind": "unknown_event_type", "expected": "dlq:unknown_event_type", "event": e})
     e = dict(template, delta_quantity=0, idempotency_key="FAULT-zero-quantity-0")
-    faults.append({"kind": "zero_quantity", "expected": "dlq:failed_great_expectations_check", "event": e})
+    faults.append({"kind": "zero_quantity", "expected": "dlq:zero_quantity", "event": e})
     for i in range(2):
         e = dict(template, idempotency_key=f"FAULT-future-timestamp-{i}")
         faults.append(
@@ -258,7 +234,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
                 "kind": "future_timestamp",
                 "expected": "dlq:event_timestamp_too_far_in_future",
                 "event": e,
-                # Applied at load time (relative to "now"), not baked in.
+                # Applied at load time, relative to the current time.
                 "future_offset_hours": 6,
             }
         )
@@ -268,7 +244,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
             f["event"].pop("order_id", None)
             f["event"]["source_system"] = "fault-injector"
 
-    # --- Opening stock snapshot ------------------------------------------
+    # Opening stock.
     trailing_demand: dict[tuple[str, str], int] = defaultdict(int)
     for r in history:
         if PRODUCT_CODE.match(r["stock_code"]) and not r["invoice"].startswith("C") and 0 < r["quantity"] <= max_valid_quantity:
@@ -284,11 +260,8 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
     for d in dropped:
         touched.add((d["warehouse_id"], d["product_id"]))
 
-    # Days of cover left at the END of the replay day. Skewed so most SKUs
-    # are comfortably stocked and a realistic minority are running low -
-    # which is what makes reorder recommendations meaningful.
-    # ~14% of SKUs end the day under 10 days of cover (the reorder point:
-    # 7-day lead time + 3 days safety stock in api/rules.py), ~7% under 3.
+    # Days of cover left at the end of the day. Most products are well
+    # stocked; about 14% end below the 10-day reorder point.
     cover_choices = [0.5, 1, 2, 4, 7, 12, 20, 30, 45, 60]
     cover_weights = [2, 2, 3, 3, 4, 14, 20, 22, 16, 14]
     opening_stock = []
@@ -298,7 +271,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
         if avg_daily > 0:
             buffer = math.ceil(avg_daily * cover_days)
         else:
-            buffer = rng.randint(0, 24)  # new SKU: no history to size from
+            buffer = rng.randint(0, 24)  # no sales history
         opening_stock.append(
             {
                 "warehouse_id": pair[0],
@@ -376,10 +349,7 @@ def build(replay_day: date, history_days: int, max_valid_quantity: int) -> dict:
 
 
 def _expected_volume_spikes(valid_deltas: list[dict]) -> list[dict]:
-    """Applies spark/anomaly_detection.py's own rule to the source data in
-    batch, so the streaming result can be checked against it. Windows are
-    5-minute tumbling windows aligned to the clock; the loader shifts
-    timestamps by a whole multiple of 5 minutes so alignment is preserved."""
+    """Applies the Spark volume-spike rule in batch, to check the streaming result."""
     sys.path.insert(0, str(ROOT))
     from spark.anomaly_detection import EVENT_COUNT_THRESHOLD, NET_DELTA_THRESHOLD
 
@@ -399,7 +369,7 @@ def _expected_volume_spikes(valid_deltas: list[dict]) -> list[dict]:
 
 def _expected_dlq(real_dq_rejects: list[dict], faults: list[dict]) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
-    counts["failed_great_expectations_check"] += len(real_dq_rejects)
+    counts["quantity_out_of_range"] += len(real_dq_rejects)
     for f in faults:
         if f["expected"].startswith("dlq:"):
             counts[f["expected"][4:]] += 1

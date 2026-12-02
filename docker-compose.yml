@@ -1,10 +1,11 @@
-# Memory: every service has a hard cap (deploy.resources.limits). Default
-# `docker compose up` (no Airflow) actually uses ~3GB; Airflow adds ~1GB.
-#
-# Redpanda is used instead of Apache Kafka: it speaks the Kafka wire protocol
-# (so producers/consumers and the architecture story stay the same for
-# interviews) but needs no ZooKeeper process and no separate JVM heap,
-# which matters a lot on 8GB RAM.
+# Services:
+#   redpanda - Kafka-compatible broker (no ZooKeeper or JVM, so it uses less memory)
+#   redis    - idempotency keys and the schema registry
+#   spark    - runs the streaming job
+#   postgres - stock, events and anomalies
+#   api      - FastAPI serving layer
+# The validator runs on the host: python -m validation.validator_service
+# Memory limits total ~3.2 GB; actual use is about 1.2 GB.
 
 services:
   redpanda:
@@ -19,12 +20,7 @@ services:
       - --overprovisioned
       - --node-id=0
       - --check=false
-      # Two listeners: "internal" is what other containers (Spark) use via
-      # the Docker network's service name; "external" is what host-side
-      # producers/consumers use via the published port. Kafka clients
-      # reconnect using whatever address the broker *advertises*, so without
-      # this split, a client connecting from inside the spark container
-      # would be told to reconnect to "localhost" and fail.
+      # Containers connect via redpanda:9092, host processes via localhost:19092.
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
     ports:
@@ -86,22 +82,14 @@ services:
       retries: 10
 
   spark:
-    # Spark Structured Streaming needs winutils.exe/hadoop.dll to manage
-    # local checkpoint directories on Windows, which PySpark doesn't ship.
-    # Running it in a Linux container sidesteps that entirely and matches
-    # how Spark actually runs in production (containers/K8s/EMR), so this
-    # also doubles as the more interview-defensible setup.
+    # Runs in Linux: Spark checkpoints on Windows need extra Hadoop binaries.
     image: apache/spark:3.5.7-python3
     container_name: inventory-spark
     user: root
     entrypoint: ["bash", "-c"]
     command:
       - |
-        # spark/utils.py imports psycopg2 directly (plain upserts inside
-        # foreachBatch, not Spark's JDBC writer - see its module docstring),
-        # but apache/spark:3.5.7-python3 doesn't ship it and this container
-        # gets recreated from a clean image on every `docker compose up`, so
-        # this has to be installed on every startup, not just once.
+        # The base image doesn't include psycopg2 (used by spark/utils.py).
         pip install --no-cache-dir psycopg2-binary==2.9.9
         exec tail -f /dev/null
     environment:
@@ -125,86 +113,6 @@ services:
         limits:
           memory: 1536m
 
-  minio:
-    # S3-compatible local object store standing in for real AWS S3, per
-    # the project guidelines - no cloud costs, same API the cold tier would use in prod.
-    image: minio/minio:RELEASE.2024-06-13T22-53-53Z
-    container_name: inventory-minio
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-    volumes:
-      - minio-data:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  airflow:
-    # Real Airflow deployments run webserver+scheduler+triggerer as separate
-    # services backed by Postgres+Redis (Celery executor) - too much for an
-    # 8GB box just to run one daily tiering DAG. `airflow standalone` bundles
-    # all three into one process with a SQLite metadata DB and the
-    # SequentialExecutor, which is the right tradeoff here: we need to
-    # demonstrate orchestration, not production task concurrency.
-    #
-    # Opt-in via the "tiering" profile (`docker compose --profile tiering up`
-    # or `run_pipeline.py --with-airflow`): at ~1GB it's the largest
-    # container, and the streaming demo doesn't need it. On an 8GB laptop
-    # Docker's WSL VM gets ~3.6GB by default - with Airflow always on, the
-    # full stack exhausted it (swap 100%, containers stalling).
-    profiles: ["tiering"]
-    image: apache/airflow:2.9.3-python3.11
-    container_name: inventory-airflow
-    user: root
-    entrypoint: ["bash", "-c"]
-    command:
-      - |
-        # The image's own `pip` is a wrapper that refuses to run as root
-        # (prints a warning and exits 1) - install as the airflow user,
-        # which is also who actually runs DAG tasks, into its site-packages.
-        su airflow -c "pip install --no-cache-dir duckdb==1.0.0 boto3==1.34.144 psycopg2-binary==2.9.9"
-        exec /entrypoint airflow standalone
-    environment:
-      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-      AIRFLOW__WEBSERVER__WORKERS: "1"
-      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: ${POSTGRES_DB:-inventory}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      MINIO_BUCKET: inventory-cold
-      DUCKDB_PATH: /opt/airflow/duckdb_data/inventory_warm.duckdb
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-      # Mounted as duckdb_data, not duckdb: a directory literally named
-      # "duckdb" on the Python path shadows the installed duckdb package
-      # (namespace package collision) and breaks `import duckdb`.
-      - ./duckdb:/opt/airflow/duckdb_data
-      - airflow-data:/opt/airflow
-    depends_on:
-      - postgres
-      - minio
-    deploy:
-      resources:
-        limits:
-          memory: 1280m
-
   api:
     build:
       context: .
@@ -217,16 +125,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       FRESHNESS_THRESHOLD_SECONDS: "120"
-      STOCKOUT_LOOKBACK_DAYS: "7"
+      DEMAND_LOOKBACK_DAYS: "7"
     ports:
-      # Host 8001, not 8000: the validator's own metrics server (Phase 5)
-      # already binds host:8000.
+      # Port 8000 on the host is used by the validator's metrics.
       - "8001:8000"
     depends_on:
-      # condition: service_healthy, not just the default "container started":
-      # api/db.py's init_pool() used to crash the whole app on first boot
-      # whenever Postgres's container had started but wasn't yet accepting
-      # connections - plain `depends_on: [postgres]` doesn't wait for that.
+      # Wait until Postgres accepts connections, not just until it starts.
       postgres:
         condition: service_healthy
     healthcheck:
@@ -240,71 +144,7 @@ services:
         limits:
           memory: 256m
 
-  postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
-    container_name: inventory-postgres-exporter
-    environment:
-      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-inventory}?sslmode=disable
-    command:
-      - "--extend.query-path=/etc/postgres_exporter/queries.yml"
-    volumes:
-      - ./monitoring/postgres_exporter_queries.yml:/etc/postgres_exporter/queries.yml:ro
-    ports:
-      - "9187:9187"
-    depends_on:
-      - postgres
-    deploy:
-      resources:
-        limits:
-          memory: 128m
-
-  prometheus:
-    image: prom/prometheus:v2.53.0
-    container_name: inventory-prometheus
-    volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
-      - prometheus-data:/prometheus
-    ports:
-      - "9090:9090"
-    # The validator runs on the host, not in a container; this makes
-    # host.docker.internal resolve on Linux too (works out of the box on
-    # Docker Desktop for Windows/Mac already).
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      - redpanda
-      - postgres-exporter
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-
-  grafana:
-    image: grafana/grafana:11.1.0
-    container_name: inventory-grafana
-    environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-    volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
-      - ./monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/inventory-pipeline.json:ro
-      - grafana-data:/var/lib/grafana
-    ports:
-      - "3000:3000"
-    depends_on:
-      - prometheus
-    deploy:
-      resources:
-        limits:
-          memory: 256m
-
 volumes:
   redpanda-data:
   postgres-data:
   spark-ivy-cache:
-  minio-data:
-  airflow-data:
-  prometheus-data:
-  grafana-data:

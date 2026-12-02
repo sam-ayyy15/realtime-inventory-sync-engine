@@ -1,10 +1,3 @@
 [tool.pytest.ini_options]
-# Without this, `pytest` (as opposed to `python -m pytest`) never puts the
-# project root on sys.path - pytest's default "prepend" import mode only
-# inserts the first ancestor directory of each test file that lacks an
-# __init__.py, which is tests/ itself here, not the repo root. That made
-# every `from api import ...` / `from validation import ...` /
-# `from spark import ...` fail with ModuleNotFoundError when CI ran the
-# bare `pytest` console script, even though `python -m pytest` always
-# worked locally (it prepends the current directory to sys.path itself).
+# Lets tests import the project packages when run with plain `pytest`.
 pythonpath = ["."]

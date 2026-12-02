@@ -1,8 +1,0 @@
-apiVersion: 1
-
-providers:
-  - name: inventory-pipeline
-    type: file
-    updateIntervalSeconds: 30
-    options:
-      path: /var/lib/grafana/dashboards
