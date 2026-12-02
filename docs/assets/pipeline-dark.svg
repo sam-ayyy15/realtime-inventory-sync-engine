@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Real orders flow through Kafka, a validator, Spark Streaming and Postgres to a FastAPI service; bad events go to a dead-letter queue">
+<rect x="0.5" y="0.5" width="1199" height="339" rx="16" fill="#0d1117" stroke="#30363d"/>
+<text x="48" y="62" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#e6edf3">Real-Time Inventory Sync Engine</text>
+<text x="48" y="94" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="16" fill="#9198a1">Streams a real retailer's trading day through Kafka and Spark, keeps stock correct, and checks every result.</text>
+<line x1="130.0" y1="170.0" x2="1070.0" y2="170.0" stroke="#3d444d" stroke-width="2" stroke-dasharray="4 6"/>
+<line x1="506.0" y1="212" x2="506.0" y2="270" stroke="#f85149" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="4 6"/>
+<circle r="6" fill="#4493f8"><animateMotion path="M 130.0 170.0 H 1070.0" dur="6.0s" begin="0.00s" repeatCount="indefinite"/></circle>
+<circle r="6" fill="#4493f8"><animateMotion path="M 130.0 170.0 H 1070.0" dur="6.0s" begin="-2.00s" repeatCount="indefinite"/></circle>
+<circle r="6" fill="#4493f8"><animateMotion path="M 130.0 170.0 H 1070.0" dur="6.0s" begin="-4.00s" repeatCount="indefinite"/></circle>
+<circle r="6" fill="#f85149"><animateMotion path="M 130.0 170.0 H 506.0 V 270" dur="6.0s" begin="-1.5s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.506;1"/><animate attributeName="opacity" values="1;1;0;0" keyTimes="0;0.506;0.546;1" dur="6.0s" begin="-1.5s" repeatCount="indefinite"/></circle>
+<rect x="48.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="48.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-1.00s" repeatCount="indefinite"/></rect>
+<text x="64.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">01</text>
+<text x="64.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">Orders</text>
+<text x="64.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">real UCI retail day</text>
+<rect x="236.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="236.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-1.80s" repeatCount="indefinite"/></rect>
+<text x="252.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">02</text>
+<text x="252.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">Kafka</text>
+<text x="252.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">Redpanda · 4 topics</text>
+<rect x="424.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="424.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-0.60s" repeatCount="indefinite"/></rect>
+<text x="440.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">03</text>
+<text x="440.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">Validator</text>
+<text x="440.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">schema · rules · dedup</text>
+<rect x="612.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="612.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-1.40s" repeatCount="indefinite"/></rect>
+<text x="628.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">04</text>
+<text x="628.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">Spark</text>
+<text x="628.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">Structured Streaming</text>
+<rect x="800.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="800.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-0.20s" repeatCount="indefinite"/></rect>
+<text x="816.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">05</text>
+<text x="816.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">Postgres</text>
+<text x="816.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">idempotent upserts</text>
+<rect x="988.0" y="128" width="164" height="84" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<rect x="988.0" y="128" width="164" height="84" rx="12" fill="#4493f8" fill-opacity="0.07" stroke="#4493f8" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;0.2;0.5;0.8;1" dur="2.0s" begin="-1.00s" repeatCount="indefinite"/></rect>
+<text x="1004.0" y="152" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#4493f8">06</text>
+<text x="1004.0" y="178" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">FastAPI</text>
+<text x="1004.0" y="198" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="12.5" fill="#9198a1">freshness-gated</text>
+<rect x="417.0" y="270" width="178" height="34" rx="17" fill="#2d1215" stroke="#f85149" stroke-opacity="0.6"/>
+<text x="506.0" y="292" text-anchor="middle" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f85149">Dead-letter queue</text>
+<rect x="852" y="270" width="300" height="34" rx="17" fill="#12261e" stroke="#3fb950" stroke-opacity="0.6"/>
+<circle cx="874" cy="287" r="9" fill="#3fb950"><animate attributeName="r" values="9;10.5;9" dur="2.4s" repeatCount="indefinite"/></circle>
+<path d="M 869.5 287 l 3 3 l 6 -6" fill="none" stroke="#12261e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="892" y="292" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#3fb950">10/10 checks pass · 0 double counts</text>
+</svg>
