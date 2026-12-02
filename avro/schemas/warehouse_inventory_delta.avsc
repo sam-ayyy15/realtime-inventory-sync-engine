@@ -10,6 +10,7 @@
     {"name": "delta_quantity", "type": "int"},
     {"name": "event_type", "type": "string"},
     {"name": "event_timestamp", "type": "string"},
-    {"name": "source_system", "type": ["null", "string"], "default": null}
+    {"name": "source_system", "type": ["null", "string"], "default": null},
+    {"name": "order_id", "type": ["null", "string"], "default": null}
   ]
 }

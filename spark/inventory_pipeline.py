@@ -45,6 +45,10 @@ WAREHOUSE_DELTA_SCHEMA = StructType(
         StructField("delta_quantity", IntegerType(), nullable=False),
         StructField("event_type", StringType(), nullable=False),
         StructField("event_timestamp", StringType(), nullable=False),
+        # Optional (Avro default null): set only on fulfillment "sale"
+        # events, so the join below can match an order to *its own*
+        # fulfillment instead of guessing by warehouse+product+quantity.
+        StructField("order_id", StringType(), nullable=True),
     ]
 )
 
@@ -163,23 +167,37 @@ def run_window_aggregate_query(warehouse_delta_df):
 
 
 def run_fulfillment_join_query(order_df, warehouse_delta_df):
+    """Left-joins every order to the fulfillment ("sale") delta that should
+    follow it within JOIN_FULFILLMENT_GRACE; orders left unmatched once the
+    watermark closes their grace window are unfulfilled.
+
+    Why join on order_id rather than (warehouse, product, quantity): the
+    original quantity-matching heuristic had no way to tell which sale
+    belonged to which order. Replaying real retail data exposed both
+    failure modes - two customers ordering the same SKU and quantity
+    minutes apart let one fulfillment "satisfy" both orders (missed
+    anomaly), and a split shipment (2 events summing to the order
+    quantity) matched neither (false anomaly). order_id was added to the
+    delta schema as an optional field (backward compatible: old producers
+    keep working, their sales simply never match an order).
+
+    The time-range condition stays even with an equality key: Spark needs
+    it to know when an order's state can be dropped and its unmatched row
+    emitted - without it, join state would grow forever.
+    """
     orders = order_df.withWatermark("order_ts", WATERMARK_LATENESS)
     sales = (
-        warehouse_delta_df.filter(col("event_type") == "sale")
+        warehouse_delta_df.filter((col("event_type") == "sale") & col("order_id").isNotNull())
         .withWatermark("event_ts", WATERMARK_LATENESS)
         .select(
-            col("warehouse_id").alias("sale_warehouse_id"),
-            col("product_id").alias("sale_product_id"),
-            (-col("delta_quantity")).alias("sale_quantity"),
+            col("order_id").alias("sale_order_id"),
             col("event_ts").alias("sale_ts"),
         )
     )
 
     joined = orders.join(
         sales,
-        (orders.warehouse_id == sales.sale_warehouse_id)
-        & (orders.product_id == sales.sale_product_id)
-        & (orders.quantity == sales.sale_quantity)
+        (orders.order_id == sales.sale_order_id)
         & (sales.sale_ts >= orders.order_ts)
         & (sales.sale_ts <= orders.order_ts + expr(f"INTERVAL {JOIN_FULFILLMENT_GRACE}")),
         "left",
@@ -231,6 +249,9 @@ def run() -> None:
         run_window_aggregate_query(warehouse_delta_df),
         run_fulfillment_join_query(order_df, warehouse_delta_df),
     ]
+    # Marker line scripts/run_pipeline.py waits for (Spark's own INFO logs
+    # are silenced by setLogLevel("WARN") above).
+    print(f"streaming queries started: {[q.id for q in queries]}", flush=True)
 
     for q in queries:
         q.awaitTermination()

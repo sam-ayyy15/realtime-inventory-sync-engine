@@ -2,7 +2,7 @@
 
 A production-style, real-time data engineering pipeline that keeps e-commerce inventory in sync across multiple warehouses. Built as a portfolio project to demonstrate core data engineering skills at Indian-MNC interview scale (Flipkart, Amazon, Paytm, Zomato).
 
-> Looking to run this yourself? See **[HOW_TO_RUN.md](HOW_TO_RUN.md)** for a complete step-by-step setup, including a ready-to-load synthetic dataset.
+**See it run:** `python scripts/run_pipeline.py` (or `start.bat`) replays a **real retailer's trading day** (UCI Online Retail II, 9 Dec 2011: 1,618 order lines, 1,081 products) through the live pipeline. It then checks every outcome against expectations written before the run, and opens a self-contained HTML report (`reports/pipeline_report.html`). Setup details: **[HOW_TO_RUN.md](HOW_TO_RUN.md)**.
 
 ## Problem statement
 
@@ -98,8 +98,11 @@ Exact pinned versions: [requirements.txt](requirements.txt), [api/requirements.t
 
 ```
 producers/        synthetic warehouse/order event generators (unbounded live stream)
-scripts/           generate_sample_data.py + load_sample_data.py (fixed, reproducible dataset)
-sample_data/       the generated dataset itself (JSON Lines)
+scripts/           run_pipeline.py (one-click demo), prepare_real_data.py / load_real_data.py (real-data replay),
+                   generate_report.py (expected-vs-actual checks + HTML report), synthetic generator/loader
+sample_data/real/  the prepared real-data slice + manifest.json of expected outcomes (CC BY 4.0)
+sample_data/       the older synthetic dataset (JSON Lines)
+reports/           the generated HTML run report
 validation/        Avro schema check, Great Expectations rules, Redis idempotency, the validator service
 spark/             the 3-query Structured Streaming job + rule-based anomaly detection
 postgres/          hot-tier schema
@@ -108,36 +111,55 @@ airflow/dags/      daily hot → warm → cold tiering DAG
 api/               FastAPI serving layer
 monitoring/        Prometheus alert rules + Grafana dashboard/provisioning
 dbt/               staging + mart models over the hot tier
-tests/             55 unit/integration tests (pure-function, infra-independent)
+tests/             61 unit/integration tests (pure-function, infra-independent)
 docs/              architecture rationale, troubleshooting log, adversarial QA log
 ```
 
 ## Verified outcomes
 
-These aren't aspirational numbers — they're what this exact repository produces when actually run, in two parts: the automated test suite, and a real load of the synthetic dataset described in `HOW_TO_RUN.md`.
+These aren't aspirational numbers. They're what this repository produces when run on an 8 GB Windows laptop (Docker with 3.5 GB of RAM), reproduced across consecutive runs with identical results.
+
+### Real-data run (`python scripts/run_pipeline.py`)
+
+**Data.** The source is one real trading day: 9 Dec 2011 from [Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) (UCI, CC BY 4.0). It contains:
+
+- 1,618 order lines across 44 invoices, covering 1,081 products
+- real cancellations
+- 1,006 guest lines with no customer id
+- one genuine 80,995-unit data-entry error
+
+No public dataset publishes stock levels, so some fields are modelled. Opening stock comes from each product's real 28-day demand, and the warehouse is routed by customer country. A small labelled set of faults is injected on top. Everything modelled or injected is listed in `sample_data/real/manifest.json` and in the report.
+
+**Results.** Expected values were written down when the dataset was prepared. Actual values were read back from Postgres, the DLQ topic, validator metrics and the API.
+
+| Check | Expected | Actual |
+|---|---|---|
+| Valid events in the hot tier, each exactly once | 1,612 | 1,612 (max 1 copy per key) |
+| Duplicate redeliveries dropped by idempotency | 20 | 20 |
+| Dead-letter queue, by reason | 5 rule failures, 3 invalid JSON, 2 schema, 2 future-dated | identical |
+| Real 80,995-unit error (order + cancellation) kept out of stock | 2 in DLQ, 0 in hot tier | 2 in DLQ, 0 in hot tier |
+| Unfulfilled orders found by the stream join | 11 | 11 flagged, 0 missed, 0 false alarms |
+| Volume spikes vs. batch recomputation of the same rule | WH-NORDIC / 16008 | WH-NORDIC / 16008 |
+| Streaming stock vs. independent batch recount | 1,192 positions | 1,192 of 1,192 match |
+| Negative stock positions | 0 | 0 |
+| API freshness gate at report time | fresh | fresh (13 s) |
+
+Before this change, the synthetic run flagged only 14 of 24 unfulfilled orders and showed stock at −960. The causes were a quantity-matching join, no opening stock, and results read before the run had finished. All of these are written up in `docs/TROUBLESHOOTING.md` under "Real-data replay round".
 
 ### Test suite
 
 ```
 pytest tests/ -v
-======================= 55 passed in 12.94s ========================
+61 passed
 ```
 
-All 55 tests are infra-independent (pure functions, `fakeredis`, or `TestClient` calls that never reach a live DB) and run in CI on every push (`.github/workflows/test.yml`) — covering validation rules (schema, business rules, clock-skew rejection), idempotency/dedup logic, Spark's delta-aggregation math, the Postgres connection pool's failure handling, and the API's input validation.
+All tests are infra-independent (pure functions, `fakeredis`, or `TestClient` calls that never reach a live DB) and run in CI on every push (`.github/workflows/test.yml`). They cover:
 
-### Sample-data load (`python scripts/load_sample_data.py`)
-
-The fixed dataset in `sample_data/` (566 warehouse events + 150 orders, generated by `scripts/generate_sample_data.py` with a pinned random seed — see `HOW_TO_RUN.md` for what's deliberately engineered into it) was loaded into a live instance of this pipeline. Verified results, read directly back out of Postgres after processing:
-
-| Check | Result |
-|---|---|
-| Warehouse delta events ingested into `inventory_events` | 567 / 567 sent (100%, 0 lost, 0 duplicated) |
-| Schema/business-rule validation failures from this dataset | 0 (entire dataset passes Avro + Great Expectations cleanly by design) |
-| Deliberate volume-spike anomaly (40 sale events, WH-002/SKU-00099) | **Detected exactly as engineered**: `net_delta -320 exceeds threshold 200`, `event_count 40 exceeds threshold 30` |
-| Deliberately-unfulfilled orders detected as `unfulfilled_order` anomalies | 14 of 24 orders generated with no fulfillment event |
-| Pipeline freshness after load | `is_fresh: true`, `pipeline_freshness_seconds` < 120 |
-
-The unfulfilled-order count (14 of 24) is the real, observed number — not rounded up. The shortfall isn't a bug: with 400 background "ambient warehouse activity" events sharing the same warehouse/product ID space as the orders, some coincidentally match an unfulfilled order's exact warehouse + product + quantity within its 2-minute grace window, satisfying the join's exact-match heuristic by chance. This is the same documented limitation as the split-fulfillment false positive in `docs/TROUBLESHOOTING.md` (the join has no `order_id` foreign key to disambiguate which sale event really belongs to which order) — just manifesting here as a false negative instead of a false positive. It's a faithful, reproducible demonstration of a real, already-documented design tradeoff, not sample-data noise.
+- validation rules: schema, business rules, clock-skew rejection
+- idempotency and dedup logic
+- Spark's delta-aggregation maths
+- the Postgres connection pool's failure handling
+- the API's input validation and demand-baseline rule
 
 ### Adversarial QA pass
 
@@ -153,7 +175,7 @@ Beyond unit tests, this pipeline went through a deliberate 10-scenario failure-i
 | 5 | Extreme/edge numeric values via API | Found & fixed a negative-`limit` bug (`list[:-1]` Python slice semantics) silently returning almost the entire result set |
 | 6 | SQL injection / path injection | SQL injection was never exploitable (parameterized queries) — found & fixed a NUL-byte unhandled `500` |
 | 7 | Concurrent API load (connection pool) | Found & fixed: the connection pool wasn't thread-safe and silently exceeded its own configured limit |
-| 8 | Stream-join boundary cases | Found and **documented** (not fixed, needs a schema change): split/partial fulfillment can false-positive as unfulfilled |
+| 8 | Stream-join boundary cases | Found split/partial fulfillment false positives; **fixed later** by adding an optional `order_id` to the Avro schema (backward-compatible evolution) and joining on it |
 | 9 | Airflow tiering race condition | Found & fixed **silent cold-storage data duplication** on concurrent runs or ordinary retries |
 | 10 | Clock skew (future-dated events) | Found & fixed: a single future-dated event silently poisoned Spark's watermark, blinding anomaly detection for *every* warehouse/product until real time caught up |
 

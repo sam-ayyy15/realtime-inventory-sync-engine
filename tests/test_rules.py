@@ -1,3 +1,5 @@
+import pytest
+
 from api import rules
 
 
@@ -87,3 +89,18 @@ def test_reorder_priority_orders_by_days_remaining_first():
 
 def test_reorder_priority_not_at_risk_sorts_last():
     assert rules.reorder_priority(5.0, -1000) < rules.reorder_priority(None, -1000)
+
+
+def test_effective_daily_demand_prefers_historical_baseline():
+    """A wholesale order of 48 units on the one replayed day must not be
+    read as "48 units/day" when 28 days of history say ~1.7/day."""
+    rate, source = rules.effective_daily_demand(1.7, recent_total_sold=48, lookback_days=7)
+    assert rate == 1.7
+    assert source == "historical_baseline"
+
+
+@pytest.mark.parametrize("baseline", [None, 0.0])
+def test_effective_daily_demand_falls_back_to_hot_tier_for_new_products(baseline):
+    rate, source = rules.effective_daily_demand(baseline, recent_total_sold=14, lookback_days=7)
+    assert rate == 2.0
+    assert source == "hot_tier_recent_sales"

@@ -61,3 +61,18 @@ CREATE TABLE IF NOT EXISTS inventory_anomalies (
 
 CREATE INDEX IF NOT EXISTS idx_inventory_anomalies_detected
     ON inventory_anomalies (detected_at DESC);
+
+-- Batch-computed demand baseline per warehouse/product (average units/day
+-- over a trailing window of history). Reorder and stockout maths read this
+-- instead of extrapolating from the last few hours of the hot tier: for a
+-- wholesale catalogue, one customer buying 48 units once a month would
+-- otherwise look like "48 units/day". Real-time stock position (streaming)
+-- + historical demand rate (batch) is the standard split for this.
+CREATE TABLE IF NOT EXISTS demand_baseline (
+    warehouse_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    avg_daily_demand NUMERIC(12, 3) NOT NULL,
+    lookback_days INTEGER NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (warehouse_id, product_id)
+);

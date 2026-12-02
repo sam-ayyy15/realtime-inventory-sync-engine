@@ -66,6 +66,7 @@ class StockoutPredictionResponse(BaseModel):
     avg_daily_consumption: float
     days_until_stockout: Optional[float]
     risk_level: str
+    demand_source: str
 
 
 class ReorderRecommendation(BaseModel):
@@ -75,6 +76,7 @@ class ReorderRecommendation(BaseModel):
     avg_daily_consumption: float
     days_until_stockout: Optional[float]
     recommended_reorder_quantity: int
+    demand_source: str
 
 
 class QualityStatusResponse(BaseModel):
@@ -108,7 +110,7 @@ def _enforce_freshness_gate(freshness_seconds: Optional[float]) -> None:
         raise HTTPException(status_code=503, detail=detail)
 
 
-def _consumption_for(cur, warehouse_id: str, product_id: str) -> tuple[int, float]:
+def _consumption_for(cur, warehouse_id: str, product_id: str) -> tuple[int, float, str]:
     cur.execute(
         """
         SELECT quantity_on_hand FROM inventory_current
@@ -131,8 +133,19 @@ def _consumption_for(cur, warehouse_id: str, product_id: str) -> tuple[int, floa
         (warehouse_id, product_id, STOCKOUT_LOOKBACK_DAYS),
     )
     total_sold = float(cur.fetchone()["total_sold"])
-    daily_consumption = rules.avg_daily_consumption(total_sold, STOCKOUT_LOOKBACK_DAYS)
-    return current["quantity_on_hand"], daily_consumption
+
+    cur.execute(
+        """
+        SELECT avg_daily_demand FROM demand_baseline
+        WHERE warehouse_id = %s AND product_id = %s
+        """,
+        (warehouse_id, product_id),
+    )
+    baseline = cur.fetchone()
+    daily_consumption, demand_source = rules.effective_daily_demand(
+        float(baseline["avg_daily_demand"]) if baseline else None, total_sold, STOCKOUT_LOOKBACK_DAYS
+    )
+    return current["quantity_on_hand"], daily_consumption, demand_source
 
 
 @app.get("/health")
@@ -220,7 +233,7 @@ def get_stockout_prediction(
     with db.get_cursor() as cur:
         freshness = _pipeline_freshness_seconds(cur)
         _enforce_freshness_gate(freshness)
-        quantity_on_hand, daily_consumption = _consumption_for(cur, warehouse_id, product_id)
+        quantity_on_hand, daily_consumption, demand_source = _consumption_for(cur, warehouse_id, product_id)
 
     days_remaining = rules.days_until_stockout(quantity_on_hand, daily_consumption)
     return StockoutPredictionResponse(
@@ -230,6 +243,7 @@ def get_stockout_prediction(
         avg_daily_consumption=round(daily_consumption, 2),
         days_until_stockout=round(days_remaining, 1) if days_remaining is not None else None,
         risk_level=rules.stockout_risk_level(days_remaining),
+        demand_source=demand_source,
     )
 
 
@@ -249,7 +263,8 @@ def get_reorder_recommendations(limit: int = Query(50, ge=1)):
                 c.warehouse_id,
                 c.product_id,
                 c.quantity_on_hand,
-                COALESCE(s.total_sold, 0) AS total_sold
+                COALESCE(s.total_sold, 0) AS total_sold,
+                b.avg_daily_demand AS baseline_daily_demand
             FROM inventory_current c
             LEFT JOIN (
                 SELECT warehouse_id, product_id, SUM(-delta_quantity) AS total_sold
@@ -257,6 +272,11 @@ def get_reorder_recommendations(limit: int = Query(50, ge=1)):
                 WHERE event_type = 'sale' AND event_timestamp > now() - INTERVAL '%s days'
                 GROUP BY warehouse_id, product_id
             ) s ON s.warehouse_id = c.warehouse_id AND s.product_id = c.product_id
+            LEFT JOIN demand_baseline b
+                ON b.warehouse_id = c.warehouse_id AND b.product_id = c.product_id
+            -- WH-SYSTEM holds pipeline heartbeat events (scripts/load_real_data.py),
+            -- never real stock - it must not generate purchase orders.
+            WHERE c.warehouse_id <> 'WH-SYSTEM'
             """,
             (STOCKOUT_LOOKBACK_DAYS,),
         )
@@ -264,7 +284,10 @@ def get_reorder_recommendations(limit: int = Query(50, ge=1)):
 
     recommendations = []
     for row in rows:
-        daily_consumption = rules.avg_daily_consumption(float(row["total_sold"]), STOCKOUT_LOOKBACK_DAYS)
+        baseline = row["baseline_daily_demand"]
+        daily_consumption, demand_source = rules.effective_daily_demand(
+            float(baseline) if baseline is not None else None, float(row["total_sold"]), STOCKOUT_LOOKBACK_DAYS
+        )
         if not rules.needs_reorder(row["quantity_on_hand"], daily_consumption):
             continue
         days_remaining = rules.days_until_stockout(row["quantity_on_hand"], daily_consumption)
@@ -278,6 +301,7 @@ def get_reorder_recommendations(limit: int = Query(50, ge=1)):
                 recommended_reorder_quantity=rules.recommended_reorder_quantity(
                     row["quantity_on_hand"], daily_consumption
                 ),
+                demand_source=demand_source,
             )
         )
 

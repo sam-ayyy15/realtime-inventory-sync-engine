@@ -170,7 +170,7 @@ After the pipeline was feature-complete, we ran a series of deliberate failure-i
 
 **Why this isn't a one-file fix:** the `warehouse.inventory.delta` event has no `order_id` field, so the join has no real foreign key linking a delta event back to the order it fulfills - it infers correspondence purely from warehouse + product + quantity + timing. Dropping the quantity-equality condition to tolerate splits would just trade this false-positive for false-negatives (ambiguously matching the wrong order's sale event whenever multiple orders for the same warehouse/product overlap in time). A correct fix needs an optional `order_id` field added to the delta schema (backward-compatible per the project's schema-evolution rule) and the producer populating it on fulfillment events, plus reworking the join to use it - a schema + producer + join-logic change, not a quick patch.
 
-**Status: documented, not fixed.** The live synthetic producer (`producers/order_producer.py`) always fulfills 1:1 in a single event and never splits fulfillment, so this is a latent design limitation rather than something currently producing false positives in the running system - it would only bite with a real-world WMS that splits fulfillment across multiple writes. Left as a known limitation rather than a schema change made without sign-off.
+**Status: fixed (December 2026).** The delta schema now carries an optional `order_id` (backward-compatible Avro evolution, default `null`) and the join matches on it - see "Replaying real data exposed the join's quantity-matching heuristic" below. Original note: **documented, not fixed.** The live synthetic producer (`producers/order_producer.py`) always fulfills 1:1 in a single event and never splits fulfillment, so this is a latent design limitation rather than something currently producing false positives in the running system - it would only bite with a real-world WMS that splits fulfillment across multiple writes. Left as a known limitation rather than a schema change made without sign-off.
 
 **Also verified correct in this pass:** the join's watermark/grace boundary is inclusive and handled correctly - a sale arriving at exactly `order_ts + 2 minutes` still matches; one arriving 10 seconds later is (correctly) flagged unfulfilled. A genuine quantity mismatch (warehouse fulfilled the wrong amount) is also correctly flagged.
 
@@ -201,3 +201,61 @@ Separately verified as *not* a bug: very stale (2-years-old) `event_timestamp`s 
 **Recovering the already-poisoned live system:** the validation fix only prevents *new* poisoning - it doesn't retroactively heal a watermark that Structured Streaming already advanced and checkpointed before the fix was deployed (watermark state is itself part of the checkpoint, so simply restarting the Spark driver process resumes from the same poisoned value). Recovered by stopping Spark (`SIGTERM`, graceful), deleting the two affected checkpoint directories (`/tmp/spark-checkpoints/window-aggregate` and `/fulfillment-join` - deliberately *not* `raw-upsert`, which was never affected and didn't need a full reprocess), and restarting so those two queries rebuilt their watermark from a clean slate. Confirmed healed by sending a fresh real-time event and seeing it land in the correct current-time window within seconds.
 
 **Unrelated infrastructure issue hit during that recovery, also fixed:** after the checkpoint wipe, Spark's streaming queries intermittently hung indefinitely on startup - a thread dump (`kill -3` on the driver PID) showed the stream-execution thread blocked forever inside `KafkaOffsetReaderAdmin.listOffsets`'s `KafkaFutureImpl.get()`, i.e. Spark's Kafka-connector AdminClient never got a response to an offset-listing request, with no timeout and no error, just a silent permanent stall. Restarting the Redpanda broker didn't help - the hang reproduced fresh against a clean broker too, pointing to a connector/broker compatibility gap rather than accumulated session state. Worked around via `spark.sql.streaming.kafka.useDeprecatedOffsetFetching=true`, which switches the connector from the AdminClient-based offset reader (`KafkaOffsetReaderAdmin`) to the older consumer-based one (`KafkaOffsetReaderConsumer`) - confirmed via thread dump that the stream-execution threads moved from blocked-on-`KafkaFutureImpl.get()` to actively polling (`KafkaConsumer.position()`), and the job started producing batches normally afterward. Added permanently to the documented `spark-submit` command in the project guidelines, since this isn't specific to the checkpoint-wipe scenario - it would affect any cold start of these streaming queries against this Redpanda version.
+
+## Real-data replay round (December 2026)
+
+The synthetic dataset made the pipeline look worse than it was, and hid some of its real problems. Switching to a replay of a real retail trading day (UCI Online Retail II, see `scripts/prepare_real_data.py`) and checking every outcome against expectations written before the run (`scripts/generate_report.py`) surfaced the following.
+
+### The stack didn't fit in Docker's memory on the target laptop
+
+**Symptom:** runs stalled, WSL's swap sat at 100%, and even `docker ps` from WSL timed out (`UtilAcceptVsock: accept4 failed 110`).
+
+**Cause:** the compose file was budgeted against "6 GB for containers", but on an 8 GB Windows laptop WSL 2 gives its VM only ~50% of RAM by default (3.5 GB here). Every service plus Airflow (~1 GB on its own) didn't fit, especially with another project's containers running at the same time.
+
+**Fix:** Airflow moved behind a compose profile (`--profile tiering` / `run_pipeline.py --with-airflow`), since the streaming demo doesn't need it. The runner now reports Docker's actual memory before starting and explains the `.wslconfig` fix when it's short.
+
+### Another project held port 8080, so `docker compose up` aborted
+
+**Cause:** an unrelated Airflow stack with `restart: always` came back every time Docker Desktop started and kept host port 8080.
+
+**Fix:** a pre-flight check in `scripts/run_pipeline.py` probes every published port and, if one is taken, names the container holding it and the command to stop it, before anything starts.
+
+### The runner printed stale results as if they were the current run
+
+**Symptom:** after "Pipeline is fresh", the anomalies table showed rows from earlier sessions (`anomalies_last_10min: 0`, yet a full table was printed).
+
+**Cause:** the wait condition was "the API reports fresh data", which is true as soon as the *first* micro-batch lands. Results were then read while most of the run was still in flight, and unscoped queries picked up older rows.
+
+**Fix:** every id in a run carries a per-run suffix, and the runner waits until *this run's* row count reaches the number the dataset manifest says to expect. By default each run also starts from a reset demo state, so the same input always produces the same report.
+
+### Stock went negative, and reorder maths extrapolated from one day
+
+**Symptom:** `quantity_on_hand = -960` and reorder quantities in the hundreds for products that had barely sold.
+
+**Cause:** there was no opening stock. The stream only carries *changes*, so every sale took stock below zero, and repeat runs compounded it. Separately, daily demand was estimated from whatever was in the hot tier. For a wholesale catalogue, one customer buying 48 units once a month reads as "48 per day".
+
+**Fix:** the standard "snapshot, then stream changes" bootstrap. The loader writes an opening-stock snapshot before replaying deltas. Demand now comes from a batch-computed `demand_baseline` table (real trailing 28-day demand), and the API reports which source it used (`demand_source`).
+
+### Replaying real data exposed the join's quantity-matching heuristic
+
+**Symptom:** with the synthetic data, only 14 of 24 deliberately unfulfilled orders were flagged. Real data has many same-product, same-quantity orders minutes apart, which makes this much worse.
+
+**Cause:** the join paired orders with fulfilments by warehouse + product + quantity + time, so any fulfilment of an identical order could "satisfy" the wrong one.
+
+**Fix:** an optional `order_id` was added to the delta schema (new field with a default, so it's backward compatible and the validator registers it as a new schema version at startup). The join now matches on it. This also fixes the split-fulfilment false positive above. The time-range condition stays, because Spark needs it to know when join state can be dropped.
+
+### A replay can make Spark drop every fulfilment as "late"
+
+**Cause:** Spark's global watermark is the minimum over the inputs *that have produced data so far*; an input with no data yet is ignored. A replay pushes four hours of orders into `order.placed` instantly, while their fulfilments reach the validated topic a few seconds later via the validator. If Spark's first micro-batch contains only orders, the watermark jumps four hours ahead, every fulfilment that follows is dropped as late, and almost every order gets flagged as unfulfilled.
+
+**Fix:** for bounded replays, the runner waits for the validator to drain, then starts Spark, so its first micro-batch contains both streams. In live operation both topics advance together in real time, so this doesn't arise. It's still worth knowing before backfilling a stream-stream join.
+
+### Validator log was unreadable
+
+**Cause:** Great Expectations draws a progress bar on every validation run, and the validator validates a batch every few seconds. The log was thousands of `Calculating Metrics` redraws.
+
+**Fix:** progress bars are disabled on the GX context, and the validator runs unbuffered (`python -u`), so its log shows real lines as they happen.
+
+### No reconciliation check existed
+
+**Fix:** `scripts/generate_report.py` recomputes every warehouse/product stock level offline (opening snapshot + every valid delta) and compares it with what the streaming job wrote. It also recomputes the volume-spike rule in batch and compares the result with Spark's windows. This closes the open follow-up from scenario 4b (a checkpoint/Postgres desync would now show up as a failed check).

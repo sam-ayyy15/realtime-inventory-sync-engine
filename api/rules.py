@@ -25,6 +25,21 @@ def avg_daily_consumption(total_sold_quantity: float, lookback_days: int) -> flo
     return max(total_sold_quantity, 0.0) / lookback_days
 
 
+def effective_daily_demand(
+    baseline_daily_demand: float | None, recent_total_sold: float, lookback_days: int
+) -> tuple[float, str]:
+    """Picks the demand rate reorder/stockout maths should use, and says which.
+
+    Prefers the batch-computed historical baseline (demand_baseline table):
+    a few hours of hot-tier sales are far too lumpy to extrapolate from for
+    a wholesale catalogue. Falls back to the hot tier's own trailing average
+    only for SKUs with no history (new products), so they're still covered.
+    """
+    if baseline_daily_demand is not None and baseline_daily_demand > 0:
+        return float(baseline_daily_demand), "historical_baseline"
+    return avg_daily_consumption(recent_total_sold, lookback_days), "hot_tier_recent_sales"
+
+
 def days_until_stockout(quantity_on_hand: int, daily_consumption: float) -> float | None:
     """Linear extrapolation of current stock against the consumption rate.
 

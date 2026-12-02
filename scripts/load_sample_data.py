@@ -84,11 +84,14 @@ def main() -> None:
         shifted = record.copy()
         shifted[ts_field] = (datetime.fromisoformat(record[ts_field]) + shift).isoformat()
         shifted["idempotency_key"] = f"{shifted['idempotency_key']}:{run_nonce}"
+        # order_id is tagged (not replaced) on both the order and its
+        # fulfilment delta, so the Spark join can still pair them up.
+        if record.get("order_id"):
+            shifted["order_id"] = f"{record['order_id']}:{run_nonce}"
         if topic == DELTA_TOPIC:
             shifted["event_id"] = str(uuid.uuid4())
             sent_deltas += 1
         else:
-            shifted["order_id"] = str(uuid.uuid4())
             sent_orders += 1
         producer.send(topic, key=key, value=shifted)
         if delay:
@@ -122,7 +125,7 @@ def main() -> None:
         ORDER_TOPIC,
         key="WH-001",
         value={
-            "order_id": str(uuid.uuid4()),
+            "order_id": f"SAMPLE-WATERMARK-ADVANCER:{run_nonce}",
             "idempotency_key": f"order:WH-001:SAMPLE-WATERMARK-ADVANCER:{uuid.uuid4()}",
             "warehouse_id": "WH-001",
             "product_id": "SKU-00001",

@@ -56,7 +56,9 @@ def build_order(warehouse_id: str, product_id: str, quantity: int, order_time: s
     }
 
 
-def build_fulfillment_delta(warehouse_id: str, product_id: str, quantity: int, event_time: str) -> dict:
+def build_fulfillment_delta(
+    order_id: str, warehouse_id: str, product_id: str, quantity: int, event_time: str
+) -> dict:
     return {
         "event_id": str(uuid.uuid4()),
         "idempotency_key": f"{warehouse_id}:{event_time}:{uuid.uuid4()}",
@@ -65,6 +67,8 @@ def build_fulfillment_delta(warehouse_id: str, product_id: str, quantity: int, e
         "delta_quantity": -quantity,
         "event_type": "sale",
         "event_timestamp": event_time,
+        # Links the fulfillment to its order for the Spark stream join.
+        "order_id": order_id,
     }
 
 
@@ -85,7 +89,7 @@ def run(orders_per_second: float = 3.0, max_orders: int | None = None) -> None:
             producer.send(ORDER_TOPIC, key=warehouse_id, value=order)
 
             if fake.random.random() < FULFILLMENT_SUCCESS_RATE:
-                delta = build_fulfillment_delta(warehouse_id, product_id, quantity, order_time)
+                delta = build_fulfillment_delta(order["order_id"], warehouse_id, product_id, quantity, order_time)
                 producer.send(INVENTORY_TOPIC, key=warehouse_id, value=delta)
             else:
                 skipped_fulfillment += 1

@@ -1,5 +1,5 @@
-# Prometheus/Grafana are added in a later phase to stay inside the 6GB
-# total container memory budget on an 8GB dev laptop.
+# Memory: every service has a hard cap (deploy.resources.limits). Default
+# `docker compose up` (no Airflow) actually uses ~3GB; Airflow adds ~1GB.
 #
 # Redpanda is used instead of Apache Kafka: it speaks the Kafka wire protocol
 # (so producers/consumers and the architecture story stay the same for
@@ -156,6 +156,13 @@ services:
     # all three into one process with a SQLite metadata DB and the
     # SequentialExecutor, which is the right tradeoff here: we need to
     # demonstrate orchestration, not production task concurrency.
+    #
+    # Opt-in via the "tiering" profile (`docker compose --profile tiering up`
+    # or `run_pipeline.py --with-airflow`): at ~1GB it's the largest
+    # container, and the streaming demo doesn't need it. On an 8GB laptop
+    # Docker's WSL VM gets ~3.6GB by default - with Airflow always on, the
+    # full stack exhausted it (swap 100%, containers stalling).
+    profiles: ["tiering"]
     image: apache/airflow:2.9.3-python3.11
     container_name: inventory-airflow
     user: root

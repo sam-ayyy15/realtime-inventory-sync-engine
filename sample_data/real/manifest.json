@@ -1,0 +1,106 @@
+{
+  "dataset": "real",
+  "source": {
+    "name": "Online Retail II",
+    "publisher": "UCI Machine Learning Repository (dataset id 502)",
+    "citation": "Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D",
+    "license": "CC BY 4.0",
+    "url": "https://archive.ics.uci.edu/dataset/502/online+retail+ii"
+  },
+  "replay_date": "2011-12-09",
+  "history_days_for_stock_model": 28,
+  "real_counts": {
+    "invoice_lines_on_day": 1633,
+    "non_product_lines_skipped": 9,
+    "orders": 1618,
+    "invoices": 44,
+    "customers": 35,
+    "guest_order_lines": 1006,
+    "products": 1081,
+    "warehouse_product_pairs": 1192,
+    "deltas_by_type": {
+      "return": 6,
+      "sale": 1608
+    },
+    "orders_by_warehouse": {
+      "WH-EU": 109,
+      "WH-NORDIC": 66,
+      "WH-UK": 1443
+    },
+    "first_event": "2011-12-09T08:39:00",
+    "last_event": "2011-12-09T12:51:21"
+  },
+  "real_data_quality_rejects": [
+    {
+      "idempotency_key": "fulfil:INV581483-001",
+      "product_id": "23843",
+      "description": "PAPER CRAFT , LITTLE BIRDIE",
+      "delta_quantity": -80995,
+      "event_type": "sale",
+      "event_timestamp": "2011-12-09T09:15:27"
+    },
+    {
+      "idempotency_key": "return:C581484-001",
+      "product_id": "23843",
+      "description": "PAPER CRAFT , LITTLE BIRDIE",
+      "delta_quantity": 80995,
+      "event_type": "return",
+      "event_timestamp": "2011-12-09T09:27:00"
+    }
+  ],
+  "injected": {
+    "dropped_fulfilments": [
+      "INV581492-489",
+      "INV581492-647",
+      "INV581492-382",
+      "INV581498-183",
+      "INV581492-543",
+      "INV581492-590",
+      "INV581492-581",
+      "INV581492-238",
+      "INV581492-138",
+      "INV581498-047"
+    ],
+    "faults_by_kind": {
+      "duplicate_redelivery": 20,
+      "future_timestamp": 2,
+      "malformed_json": 3,
+      "missing_required_field": 2,
+      "unknown_event_type": 2,
+      "zero_quantity": 1
+    }
+  },
+  "expected": {
+    "deltas_sent_from_source": 1614,
+    "deltas_reaching_hot_tier": 1612,
+    "duplicates_dropped": 20,
+    "dlq_by_reason": {
+      "event_timestamp_too_far_in_future": 2,
+      "failed_great_expectations_check": 5,
+      "invalid_json": 3,
+      "schema_validation_failed": 2
+    },
+    "unfulfilled_order_ids": [
+      "INV581483-001",
+      "INV581492-138",
+      "INV581492-238",
+      "INV581492-382",
+      "INV581492-489",
+      "INV581492-543",
+      "INV581492-581",
+      "INV581492-590",
+      "INV581492-647",
+      "INV581498-047",
+      "INV581498-183"
+    ],
+    "volume_spikes": [
+      {
+        "warehouse_id": "WH-NORDIC",
+        "product_id": "16008",
+        "window_start_source_time": "2011-12-09T08:45:00",
+        "net_delta": -240,
+        "event_count": 1
+      }
+    ]
+  }
+}

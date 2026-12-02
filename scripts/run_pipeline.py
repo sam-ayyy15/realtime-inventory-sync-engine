@@ -8,17 +8,26 @@ dataset, and prints a live progress + results summary -- so the whole
 thing runs end to end from a single command with no manual docker exec /
 curl steps. Idempotent: safe to re-run while things are already up.
 
+By default every run starts from a clean demo state (topics, hot tier,
+Redis and Spark checkpoints reset - not the Docker volumes themselves), so
+the report's numbers are the same every time you run it. Data is a real
+retail trading day (UCI Online Retail II, see scripts/prepare_real_data.py).
+
 Usage:
-    python scripts/run_pipeline.py            # start everything
-    python scripts/run_pipeline.py --down     # tear everything down
-    python scripts/run_pipeline.py --no-browser   # skip opening Grafana/API docs
+    python scripts/run_pipeline.py                 # full demo, opens the HTML report
+    python scripts/run_pipeline.py --with-airflow  # also start Airflow (needs ~1GB more RAM)
+    python scripts/run_pipeline.py --keep-data     # don't reset demo state first
+    python scripts/run_pipeline.py --dataset synthetic   # old generated dataset
+    python scripts/run_pipeline.py --down          # tear everything down
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -31,6 +40,10 @@ ROOT = Path(__file__).parent.parent
 RUN_DIR = ROOT / ".run"
 VALIDATOR_PID_FILE = RUN_DIR / "validator.pid"
 VALIDATOR_LOG_FILE = RUN_DIR / "validator.log"
+
+REPORT_PATH = ROOT / "reports" / "pipeline_report.html"
+LOAD_RUN_FILE = RUN_DIR / "last_load.json"
+TESTS_FILE = RUN_DIR / "tests.json"
 
 API_BASE = "http://localhost:8001"
 GRAFANA_URL = "http://localhost:3000/d/inventory-pipeline"
@@ -86,7 +99,10 @@ def _setup_terminal() -> None:
     """
     for stream in (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            # line_buffering: when stdout is a file or pipe (start.bat | tee,
+            # CI logs) Python block-buffers it, so this script's own lines
+            # used to appear *after* the output of the subprocesses it ran.
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         except Exception:
             pass
 
@@ -105,7 +121,7 @@ def _setup_terminal() -> None:
 
 
 def _banner() -> None:
-    title = "REAL-TIME INVENTORY SYNC ENGINE  ·  One-Click Pipeline Runner"
+    title = "REAL-TIME INVENTORY SYNC ENGINE  ·  "
     width = len(title) + 4
     bar = "═" * width
     print(f"\n{_C.MAGENTA}{_C.BOLD}{bar}{_C.RESET}")
@@ -196,9 +212,101 @@ def ensure_env_file() -> None:
         info("Created .env from .env.example (defaults match docker-compose.yml).")
 
 
-def compose_up() -> None:
+def pg_env() -> dict[str, str]:
+    """Postgres settings from .env (falls back to docker-compose's defaults)."""
+    try:
+        from dotenv import dotenv_values
+
+        values = dotenv_values(ROOT / ".env")
+    except ImportError:
+        values = {}
+    return {
+        "user": values.get("POSTGRES_USER") or os.environ.get("POSTGRES_USER", "postgres"),
+        "db": values.get("POSTGRES_DB") or os.environ.get("POSTGRES_DB", "inventory"),
+    }
+
+
+# Host ports docker-compose.yml publishes, and which service owns each.
+PORTS = {
+    19092: "Redpanda (Kafka)",
+    5432: "Postgres",
+    6379: "Redis",
+    8000: "validator metrics (host process)",
+    8001: "API",
+    9000: "MinIO",
+    9001: "MinIO console",
+    9090: "Prometheus",
+    9187: "postgres-exporter",
+    3000: "Grafana",
+}
+AIRFLOW_PORT = 8080
+
+
+def _port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def preflight(with_airflow: bool) -> None:
+    """Fails fast, with the exact culprit, on the two things that broke this
+    project on a real 8GB laptop: another Docker project holding one of our
+    host ports (docker compose then aborts half-way with a cryptic
+    "port is already allocated"), and too little memory in Docker's VM
+    (containers get OOM-killed or the whole WSL VM starts swapping)."""
+    step("Pre-flight checks (ports and memory)")
+    ports = dict(PORTS)
+    if with_airflow:
+        ports[AIRFLOW_PORT] = "Airflow"
+    conflicts = []
+    for port, owner in ports.items():
+        if not _port_in_use(port):
+            continue
+        holder = run(["docker", "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"]).stdout.split()
+        if any(name.startswith("inventory-") for name in holder):
+            continue  # ours, from a previous run - compose will reuse it
+        if port == 8000 and validator_running():
+            continue
+        conflicts.append((port, owner, holder))
+    if conflicts:
+        for port, owner, holder in conflicts:
+            who = f"container {', '.join(holder)}" if holder else "a non-Docker program"
+            fail(f"Port {port} ({owner}) is already used by {who}.")
+        others = sorted({h for _, _, hs in conflicts for h in hs})
+        if others:
+            fail(f"Stop it first, e.g.: docker stop {' '.join(others)}")
+            fail("(If it has restart=always, it will come back each time Docker Desktop starts.)")
+        sys.exit(1)
+    info("All required host ports are free.")
+
+    mem = run(["docker", "info", "--format", "{{.MemTotal}}"]).stdout.strip()
+    if mem.isdigit():
+        gb = int(mem) / 1024**3
+        others = [n for n in run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split() if not n.startswith("inventory-")]
+        need = 4.4 if with_airflow else 3.3
+        if others:
+            warn(f"Other containers are running and share Docker's memory: {', '.join(others)}")
+        if gb < need:
+            warn(
+                f"Docker has {gb:.1f}GB of RAM; this stack wants ~{need}GB"
+                + ("" if with_airflow else " (Airflow already left out)")
+                + ". If containers get killed, give WSL more memory: add [wsl2] memory=5GB "
+                "to %UserProfile%\\.wslconfig, then run `wsl --shutdown` and restart Docker Desktop."
+            )
+        else:
+            info(f"Docker has {gb:.1f}GB of RAM - enough for this stack (~{need}GB).")
+
+
+def compose_cmd(with_airflow: bool) -> list[str]:
+    # Airflow sits behind a compose profile: it only runs the daily tiering
+    # DAG, and at ~1GB it's the single largest container - too much to keep
+    # running by default on an 8GB laptop just for the streaming demo.
+    return ["docker", "compose"] + (["--profile", "tiering"] if with_airflow else [])
+
+
+def compose_up(with_airflow: bool) -> None:
     step("Starting containers (docker compose up -d) -- first run also builds the API image")
-    result = subprocess.run(["docker", "compose", "up", "-d", "--build"], cwd=ROOT)
+    result = subprocess.run(compose_cmd(with_airflow) + ["up", "-d", "--build"], cwd=ROOT)
     if result.returncode != 0:
         fail("docker compose up failed -- see output above.")
         sys.exit(1)
@@ -209,21 +317,19 @@ def container_health(name: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else "missing"
 
 
-def ensure_topics() -> None:
-    # kafka/topic-config.yml documents that topics are "created imperatively
-    # via `rpk topic create` during setup" - but nothing in this repo (not
-    # HOW_TO_RUN.md, not docker-compose.yml) actually does that. On a fresh
-    # Redpanda (after --wipe, or a brand new clone) the topics genuinely
-    # don't exist yet, and Spark's Kafka source subscribing to a
-    # not-yet-existent topic doesn't recover - confirmed live: it logs one
-    # "unknown topic or partition" warning and then hangs forever, never
-    # writing a single row. Creating topics up front removes the race
-    # entirely instead of hoping auto-creation wins a timing race.
-    step("Creating Kafka topics on Redpanda (kafka/topic-config.yml)")
+def topic_config() -> dict:
     import yaml
 
-    config = yaml.safe_load((ROOT / "kafka" / "topic-config.yml").read_text())
-    for name, spec in config["topics"].items():
+    return yaml.safe_load((ROOT / "kafka" / "topic-config.yml").read_text())["topics"]
+
+
+def ensure_topics() -> None:
+    # Spark's Kafka source subscribing to a not-yet-existent topic doesn't
+    # recover - confirmed live: it logs one "unknown topic or partition"
+    # warning and then hangs forever. Creating topics up front removes the
+    # race instead of hoping broker auto-creation wins it.
+    step("Creating Kafka topics on Redpanda (kafka/topic-config.yml)")
+    for name, spec in topic_config().items():
         result = run(
             [
                 "docker", "exec", "inventory-redpanda", "rpk", "topic", "create", name,
@@ -241,7 +347,25 @@ def ensure_topics() -> None:
             info(f"{name}: unexpected result -- {output.strip()}")
 
 
-def wait_for_healthy_containers(timeout: int = 90) -> None:
+def apply_schema() -> None:
+    """postgres/schema.sql only runs automatically when the Postgres volume
+    is first created, so tables added later (demand_baseline) never reached
+    an existing volume. Every statement is IF NOT EXISTS - safe every run."""
+    env = pg_env()
+    result = subprocess.run(
+        ["docker", "exec", "-i", "inventory-postgres", "psql", "-q", "-v", "ON_ERROR_STOP=1",
+         "-U", env["user"], "-d", env["db"]],
+        input=(ROOT / "postgres" / "schema.sql").read_text(),
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    if result.returncode == 0:
+        info("Hot-tier schema is up to date (postgres/schema.sql applied).")
+    else:
+        fail(f"Applying postgres/schema.sql failed: {result.stderr.strip()}")
+        sys.exit(1)
+
+
+def wait_for_healthy_containers(timeout: int = 120) -> None:
     step("Waiting for Redpanda, Postgres, Redis, MinIO, and the API to report healthy")
     deadline = time.time() + timeout
     pending = set(HEALTHCHECKED_CONTAINERS)
@@ -259,16 +383,36 @@ def wait_for_healthy_containers(timeout: int = 90) -> None:
 
 
 def venv_python() -> str:
-    candidate = ROOT / ".venv" / "Scripts" / "python.exe"
-    return str(candidate) if candidate.exists() else sys.executable
+    for candidate in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT / ".venv" / "bin" / "python"):
+        if candidate.exists():
+            return str(candidate)
+    return sys.executable
 
 
 def validator_running() -> bool:
     if not VALIDATOR_PID_FILE.exists():
         return False
     pid = int(VALIDATOR_PID_FILE.read_text().strip())
-    check = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
-    return str(pid) in check.stdout
+    if sys.platform == "win32":
+        check = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
+        return str(pid) in check.stdout
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def stop_validator() -> None:
+    if not VALIDATOR_PID_FILE.exists():
+        return
+    pid = VALIDATOR_PID_FILE.read_text().strip()
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+    else:
+        subprocess.run(["kill", pid], capture_output=True)
+    VALIDATOR_PID_FILE.unlink()
+    info(f"Stopped validator (pid {pid}).")
 
 
 def start_validator() -> None:
@@ -281,15 +425,21 @@ def start_validator() -> None:
     log = open(VALIDATOR_LOG_FILE, "w")
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     proc = subprocess.Popen(
-        [venv_python(), "-m", "validation.validator_service"],
+        # -u: unbuffered, so .run/validator.log shows lines as they happen.
+        [venv_python(), "-u", "-m", "validation.validator_service"],
         cwd=ROOT,
         stdout=log,
         stderr=subprocess.STDOUT,
         creationflags=creationflags,
     )
     VALIDATOR_PID_FILE.write_text(str(proc.pid))
+    time.sleep(4)
+    if proc.poll() is not None:
+        fail(f"Validator exited immediately (code {proc.returncode}). Last log lines:")
+        for line in VALIDATOR_LOG_FILE.read_text(errors="replace").splitlines()[-15:]:
+            info(line)
+        sys.exit(1)
     info(f"Validator started (pid {proc.pid}, logging to {VALIDATOR_LOG_FILE.relative_to(ROOT)}).")
-    time.sleep(3)
 
 
 def spark_job_running() -> bool:
@@ -297,12 +447,47 @@ def spark_job_running() -> bool:
     return result.returncode == 0 and result.stdout.strip() != ""
 
 
-def wait_for_psycopg2_in_spark(timeout: int = 60) -> bool:
-    # docker-compose.yml's spark service pip-installs psycopg2-binary (which
-    # spark/utils.py imports directly) on every container start, since the
-    # base image doesn't ship it and the container is recreated from scratch
-    # each time. Submitting spark-submit before that install finishes makes
-    # the job die instantly with ModuleNotFoundError -- confirmed live.
+def stop_spark_job() -> None:
+    run(["docker", "exec", "inventory-spark", "bash", "-c", "pkill -f SparkSubmit"])
+    for _ in range(15):
+        if not spark_job_running():
+            return
+        time.sleep(1)
+
+
+def reset_demo_state() -> None:
+    """Clean slate for a reproducible demo: same input -> same report.
+
+    Resets the *data* (topics, hot-tier tables, Redis keys, Spark
+    checkpoints, the validator's consumer-group offsets) but not the Docker
+    volumes, so cached Spark jars and Grafana/Airflow setup survive. Order
+    matters: both consumers are stopped first, so nothing is mid-write
+    while its source or sink is being emptied.
+    """
+    step("Resetting demo state (topics, hot tier, dedup cache, Spark checkpoints)")
+    stop_validator()
+    stop_spark_job()
+    for name in topic_config():
+        run(["docker", "exec", "inventory-redpanda", "rpk", "topic", "delete", name])
+    run(["docker", "exec", "inventory-redpanda", "rpk", "group", "delete", "inventory-validator"])
+    env = pg_env()
+    truncate = run(
+        ["docker", "exec", "inventory-postgres", "psql", "-q", "-U", env["user"], "-d", env["db"], "-c",
+         "TRUNCATE inventory_events, inventory_current, inventory_window_aggregates, "
+         "inventory_anomalies, demand_baseline"]
+    )
+    if truncate.returncode != 0:
+        fail(f"Could not reset Postgres tables: {truncate.stderr.strip()}")
+        sys.exit(1)
+    run(["docker", "exec", "inventory-redis", "redis-cli", "FLUSHALL"])
+    run(["docker", "exec", "inventory-spark", "rm", "-rf", "/tmp/spark-checkpoints"])
+    info("Demo state reset: empty topics, empty hot tier, empty dedup cache, fresh Spark checkpoints.")
+
+
+def wait_for_psycopg2_in_spark(timeout: int = 90) -> bool:
+    # docker-compose.yml's spark service pip-installs psycopg2-binary on
+    # every container start (the base image doesn't ship it). Submitting
+    # before that finishes kills the job with ModuleNotFoundError.
     deadline = time.time() + timeout
     while time.time() < deadline:
         result = run(["docker", "exec", "inventory-spark", "python3", "-c", "import psycopg2"])
@@ -312,45 +497,106 @@ def wait_for_psycopg2_in_spark(timeout: int = 60) -> bool:
     return False
 
 
-def start_spark_job(timeout: int = 90) -> None:
+def start_spark_job(timeout: int = 120) -> None:
     step("Submitting the Spark Structured Streaming job inside the spark container")
     if spark_job_running():
         info("Spark streaming job is already running.")
         return
 
     if not wait_for_psycopg2_in_spark():
-        fail("psycopg2 still isn't installed in the spark container after 60s -- check `docker logs inventory-spark`.")
-        return
+        fail("psycopg2 still isn't installed in the spark container -- check `docker logs inventory-spark`.")
+        sys.exit(1)
 
-    subprocess.run(
-        ["docker", "exec", "-d", "inventory-spark", "bash", "-c", SPARK_SUBMIT_CMD],
-        cwd=ROOT,
-    )
+    subprocess.run(["docker", "exec", "-d", "inventory-spark", "bash", "-c", SPARK_SUBMIT_CMD], cwd=ROOT)
     info("Submitted. First run downloads Kafka/Postgres connector jars (cached afterward) -- can take ~60s.")
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if spark_job_running():
-            info("Spark job process is alive.")
+        log = run(["docker", "exec", "inventory-spark", "bash", "-c", f"cat {SPARK_LOG_PATH} 2>/dev/null"]).stdout
+        # Wait for the streaming queries to actually start, not just the JVM:
+        # loading data before the queries subscribe is fine (they read from
+        # earliest), but a job that dies during startup should be reported now.
+        if spark_job_running() and "streaming queries started" in log:
+            info("Spark job is up and its streaming queries have started.")
             return
+        if not spark_job_running() and "Traceback" in log:
+            break
         time.sleep(5)
         progress_dot()
     print()
-    fail("Spark job didn't show up as running -- it may have crashed on startup. Last lines of its log:")
+    if spark_job_running():
+        warn("Spark job is alive but hasn't logged its queries starting yet -- continuing.")
+        return
+    fail("Spark job didn't start. Last lines of its log:")
     log_tail = run(["docker", "exec", "inventory-spark", "bash", "-c", f"tail -n 25 {SPARK_LOG_PATH} 2>/dev/null"])
     for line in log_tail.stdout.splitlines():
         info(line)
+    sys.exit(1)
 
 
-def load_sample_data() -> None:
-    step("Loading the synthetic demo dataset into Redpanda")
-    # --events-per-second 0 disables load_sample_data.py's default 20/s replay
-    # throttle: this is a one-shot bulk demo load, not a real-time simulation,
-    # so there's no reason to spend ~36s trickling 718 events in one at a time.
-    result = subprocess.run(
-        [venv_python(), "scripts/load_sample_data.py", "--events-per-second", "0"], cwd=ROOT
-    )
+def load_dataset(dataset: str) -> None:
+    if dataset == "real":
+        step("Replaying a real retail trading day (UCI Online Retail II, 9 Dec 2011) into Kafka")
+        result = subprocess.run([venv_python(), "-u", "scripts/load_real_data.py"], cwd=ROOT)
+    else:
+        step("Loading the synthetic demo dataset into Kafka")
+        result = subprocess.run(
+            [venv_python(), "-u", "scripts/load_sample_data.py", "--events-per-second", "0"], cwd=ROOT
+        )
     if result.returncode != 0:
-        fail("Loading sample data failed -- check that Redpanda is reachable on localhost:19092.")
+        fail("Loading data failed -- check that Redpanda (localhost:19092) and Postgres are reachable.")
+        sys.exit(1)
+
+
+def _validator_metric(name: str) -> float:
+    try:
+        with urlopen("http://localhost:8000/metrics", timeout=5) as resp:
+            text = resp.read().decode()
+    except (URLError, OSError):
+        return 0.0
+    total = 0.0
+    for line in text.splitlines():
+        if line.startswith(name) and not line.startswith("#"):
+            total += float(line.rsplit(" ", 1)[1])
+    return total
+
+
+def wait_for_validator_drain(timeout: int = 300) -> None:
+    """Waits until the validator has handled every raw event of this run.
+
+    Why Spark is started only *after* this (a replay-specific step): Spark's
+    global watermark is the minimum over the inputs that have produced
+    data so far - an input with no data yet is simply ignored. A replay
+    pushes 4 hours of orders into order.placed instantly, while their
+    fulfilments reach the validated topic a few seconds later via the
+    validator. If Spark's first micro-batch saw only the orders, the
+    watermark would jump ~4 hours ahead and every fulfilment would then be
+    dropped as "late", flagging almost every order as unfulfilled. Starting
+    Spark once both topics are populated makes its first batch contain both
+    streams. In live operation both topics advance together in real time,
+    so this never arises.
+    """
+    step("Waiting for the validator to finish validating this run's events")
+    sent = json.loads(LOAD_RUN_FILE.read_text())["deltas_sent"] if LOAD_RUN_FILE.exists() else 0
+    deadline = time.time() + timeout
+    last_print = 0.0
+    handled = 0.0
+    while time.time() < deadline:
+        # Garbage that isn't even JSON is routed to the DLQ before it's
+        # counted as "processed", so add those back in.
+        handled = _validator_metric("validator_events_processed_total") + _validator_metric(
+            'validator_events_dlq_total{reason="invalid_json"}'
+        )
+        if handled >= sent:
+            info(f"Validator handled all {int(handled):,} events.")
+            return
+        if time.time() - last_print >= 10:
+            info(f"validator: {int(handled):,}/{sent:,} events handled")
+            last_print = time.time()
+        if not validator_running():
+            fail("The validator process died -- see .run/validator.log")
+            sys.exit(1)
+        time.sleep(2)
+    warn(f"Validator handled {int(handled):,}/{sent:,} events before timing out -- continuing.")
 
 
 def http_get_json(url: str, timeout: int = 5):
@@ -358,189 +604,148 @@ def http_get_json(url: str, timeout: int = 5):
         return json.loads(resp.read())
 
 
-def wait_for_fresh_pipeline(timeout: int = 240) -> dict | None:
-    step("Waiting for the pipeline to process the dataset (polling /quality/status)")
-    # Spark's Kafka source always starts from "earliest" (spark/inventory_pipeline.py),
-    # and Redpanda's topic data isn't wiped between runs of this script (only
-    # `--down --wipe` does that) -- so every repeated run reprocesses a bigger
-    # backlog than the last. A short fixed timeout looks like a hang on a
-    # well-used dev box; this one is generous and reports progress so it's
-    # clear the wait is expected, not stuck.
+def _pg_scalar(sql: str) -> int | None:
+    env = pg_env()
+    result = run(["docker", "exec", "inventory-postgres", "psql", "-At", "-U", env["user"], "-d", env["db"], "-c", sql])
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
+
+
+def wait_for_run_to_finish(timeout: int = 420) -> bool:
+    """Waits until THIS run's data has been fully processed.
+
+    The old check ("is the pipeline fresh?") passed the moment the first
+    micro-batch landed, then printed results while most of the data was
+    still in flight - and showed anomalies left over from earlier runs.
+    This counts this run's own rows (every id carries the run's nonce) and
+    waits for the stream join to finish declaring unfulfilled orders,
+    which only happens once the event-time watermark has moved past them.
+    """
+    step("Waiting for the pipeline to process this run's data")
+    load = json.loads(LOAD_RUN_FILE.read_text())
+    manifest = json.loads((ROOT / "sample_data" / "real" / "manifest.json").read_text())
+    expected_rows = manifest["expected"]["deltas_reaching_hot_tier"]
+    expected_unfulfilled = len(manifest["expected"]["unfulfilled_order_ids"])
+    nonce, started = load["nonce"], load["started_at"]
+
     deadline = time.time() + timeout
-    last = None
-    last_print = time.time()
-    last_alive_check = time.time()
+    last_print = 0.0
+    rows = unfulfilled = 0
+    stable_since = None
+    while time.time() < deadline:
+        rows = _pg_scalar(
+            f"SELECT count(*) FROM inventory_events WHERE idempotency_key LIKE '%:{nonce}' AND warehouse_id <> 'WH-SYSTEM'"
+        ) or 0
+        new_unfulfilled = _pg_scalar(
+            f"SELECT count(*) FROM inventory_anomalies WHERE anomaly_type = 'unfulfilled_order' AND detected_at >= '{started}'"
+        ) or 0
+        if new_unfulfilled != unfulfilled:
+            stable_since = time.time()
+        unfulfilled = new_unfulfilled
+        if time.time() - last_print >= 10:
+            info(f"hot tier: {rows:,}/{expected_rows:,} events  |  unfulfilled orders flagged: {unfulfilled}/{expected_unfulfilled}")
+            last_print = time.time()
+        if rows >= expected_rows and (
+            unfulfilled >= expected_unfulfilled or (stable_since and time.time() - stable_since > 45)
+        ):
+            info(f"Done: {rows:,} events in the hot tier, {unfulfilled} unfulfilled orders flagged.")
+            return True
+        if not spark_job_running():
+            fail("The Spark streaming job died -- last lines of its log:")
+            log_tail = run(["docker", "exec", "inventory-spark", "bash", "-c", f"tail -n 25 {SPARK_LOG_PATH} 2>/dev/null"])
+            for line in log_tail.stdout.splitlines():
+                info(line)
+            return False
+        time.sleep(3)
+    warn(f"Timed out after {timeout}s ({rows:,}/{expected_rows:,} events) -- the report will show what's missing.")
+    return False
+
+
+def wait_for_fresh_pipeline(timeout: int = 240) -> None:
+    """Synthetic-dataset mode only: there's no manifest to count against."""
+    step("Waiting for the pipeline to report fresh data (polling /quality/status)")
+    deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            last = http_get_json(f"{API_BASE}/quality/status")
-            if last.get("is_fresh"):
-                info(f"Pipeline is fresh: {last}")
-                return last
+            if http_get_json(f"{API_BASE}/quality/status").get("is_fresh"):
+                time.sleep(30)  # let the rest of the small dataset drain
+                info("Pipeline is fresh.")
+                return
         except (URLError, OSError):
             pass
         time.sleep(5)
-        if time.time() - last_alive_check >= 20:
-            last_alive_check = time.time()
-            if not spark_job_running():
-                fail("The Spark streaming job died while waiting -- last lines of its log:")
-                log_tail = run(
-                    ["docker", "exec", "inventory-spark", "bash", "-c", f"tail -n 25 {SPARK_LOG_PATH} 2>/dev/null"]
-                )
-                for line in log_tail.stdout.splitlines():
-                    info(line)
-                return last
-        if time.time() - last_print >= 15:
-            elapsed = int(time.time() - (deadline - timeout))
-            warn(f"still waiting ({elapsed}s elapsed) -- latest status: {last}")
-            last_print = time.time()
-    if last is not None:
-        warn(f"Pipeline didn't report fresh in time, latest status: {last}")
-        info(
-            "If this keeps happening, the Redpanda topic backlog has likely grown large "
-            "from repeated runs -- try `python scripts/run_pipeline.py --down --wipe` then re-run."
-        )
-    else:
-        warn("Could not reach the API yet -- it may still be starting.")
-    return last
-
-
-def print_table(headers: list[str], rows: list[list[str]]) -> None:
-    widths = [len(h) for h in headers]
-    for row in rows:
-        for i, cell in enumerate(row):
-            widths[i] = max(widths[i], len(str(cell)))
-
-    def border(left: str, mid: str, right: str) -> str:
-        return f"  {left}" + mid.join("─" * (w + 2) for w in widths) + right
-
-    def fmt_row(cells, color: str = "") -> str:
-        padded = "  ".join(f"{color}{str(c).ljust(w)}{_C.RESET}" for c, w in zip(cells, widths))
-        return f"  {_C.DIM}│{_C.RESET} {padded}"
-
-    print(border("┌", "┬", "┐"))
-    print(fmt_row(headers, color=_C.BOLD + _C.CYAN))
-    print(border("├", "┼", "┤"))
-    for row in rows:
-        print(fmt_row(row))
-    print(border("└", "┴", "┘"))
-
-
-def show_reorder_recommendations() -> None:
-    step("Reorder recommendations (GET /reorder-recommendations)")
-    try:
-        recs = http_get_json(f"{API_BASE}/reorder-recommendations?limit=10")
-    except (URLError, OSError) as exc:
-        fail(f"API not reachable yet: {exc}")
-        return
-    if not recs:
-        info("No products currently need reordering.")
-        return
-    print_table(
-        ["warehouse", "product", "on_hand", "daily_use", "days_left", "reorder_qty"],
-        [
-            [r["warehouse_id"], r["product_id"], r["quantity_on_hand"], r["avg_daily_consumption"],
-             r["days_until_stockout"], r["recommended_reorder_quantity"]]
-            for r in recs
-        ],
-    )
-
-
-def show_anomalies() -> None:
-    step("Recently detected anomalies (from inventory_anomalies)")
-    try:
-        import psycopg2
-        import psycopg2.extras
-    except ImportError:
-        info("psycopg2 not installed in this environment -- skipping.")
-        return
-    try:
-        conn = psycopg2.connect(host="localhost", port=5432, dbname="inventory", user="postgres", password="postgres")
-    except Exception as exc:
-        fail(f"Could not connect to Postgres yet: {exc}")
-        return
-    try:
-        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute(
-                "SELECT anomaly_type, warehouse_id, product_id, details "
-                "FROM inventory_anomalies ORDER BY detected_at DESC LIMIT 10"
-            )
-            rows = cur.fetchall()
-    finally:
-        conn.close()
-    if not rows:
-        info("No anomalies recorded yet (give the pipeline a bit longer).")
-        return
-    print_table(
-        ["type", "warehouse", "product", "details"],
-        [[r["anomaly_type"], r["warehouse_id"], r["product_id"], str(r["details"])[:60]] for r in rows],
-    )
+    warn("Pipeline didn't report fresh in time.")
 
 
 def run_tests() -> None:
-    step("Running the pytest suite (infra-independent, matches HOW_TO_RUN.md step 8)")
-    result = subprocess.run([venv_python(), "-m", "pytest", "tests/", "-q"], cwd=ROOT)
+    step("Running the pytest suite (infra-independent)")
+    result = subprocess.run(
+        [venv_python(), "-m", "pytest", "tests/", "-q", "-p", "no:cacheprovider"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    lines = [ln for ln in result.stdout.splitlines() if ln.strip()]
+    summary = next((ln.strip("= ") for ln in reversed(lines) if " passed" in ln or " failed" in ln), "no summary")
+    RUN_DIR.mkdir(exist_ok=True)
+    TESTS_FILE.write_text(json.dumps({"passed": result.returncode == 0, "summary": summary}))
     if result.returncode == 0:
-        info("All tests passed.")
+        info(f"All tests passed ({summary}).")
     else:
-        fail("Some tests failed -- see output above.")
+        print(result.stdout[-3000:])
+        fail(f"Some tests failed ({summary}).")
 
 
 def run_dbt() -> None:
-    step("Running dbt models + tests against the hot tier (validation/ + dbt/)")
+    step("Running dbt models + tests against the hot tier")
     dbt_exe = ROOT / ".venv" / "Scripts" / "dbt.exe"
     dbt_cmd = str(dbt_exe) if dbt_exe.exists() else "dbt"
-    # --project-dir/--profiles-dir are subcommand-level options in dbt's CLI,
-    # not global ones -- they must come after `run`/`test`, not before.
-    dir_args = ["--project-dir", "dbt", "--profiles-dir", "dbt"]
-    run_result = subprocess.run([dbt_cmd, "run"] + dir_args, cwd=ROOT)
-    if run_result.returncode != 0:
-        fail("dbt run failed -- see output above.")
-        return
-    test_result = subprocess.run([dbt_cmd, "test"] + dir_args, cwd=ROOT)
-    if test_result.returncode == 0:
-        info("dbt models built and schema tests passed.")
-    else:
-        fail("dbt models built, but some schema tests failed -- see output above.")
+    # --project-dir/--profiles-dir are subcommand-level options in dbt's CLI.
+    dir_args = ["--project-dir", "dbt", "--profiles-dir", "dbt", "--quiet"]
+    for command in ("run", "test"):
+        result = subprocess.run([dbt_cmd, command] + dir_args, cwd=ROOT, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(result.stdout[-2000:])
+            fail(f"dbt {command} failed -- see output above.")
+            return
+    info("dbt models built and all dbt data tests passed.")
 
 
-def open_dashboards(no_browser: bool) -> None:
-    if no_browser:
-        return
-    step("Opening dashboards")
-    webbrowser.open(GRAFANA_URL)
-    webbrowser.open(f"{API_BASE}/docs")
-    info(f"Grafana: {GRAFANA_URL} (admin/admin)")
-    info(f"API docs: {API_BASE}/docs")
+def generate_report(no_browser: bool) -> None:
+    step("Checking results against expectations and writing the HTML report")
+    subprocess.run([venv_python(), "-u", "scripts/generate_report.py"], cwd=ROOT)
+    if REPORT_PATH.exists():
+        info(f"Report: {REPORT_PATH}")
+        if not no_browser:
+            webbrowser.open(REPORT_PATH.resolve().as_uri())
 
 
-def print_summary() -> None:
+def print_summary(with_airflow: bool) -> None:
     step("Everything is running")
-    info("Grafana:        http://localhost:3000  (admin/admin)")
-    info("API docs:       http://localhost:8001/docs")
-    info("Airflow:        http://localhost:8080  (trigger inventory_storage_tiering manually to test tiering)")
+    info(f"Run report:     {REPORT_PATH.relative_to(ROOT)}  (open in any browser, works offline)")
+    info("API docs:       http://localhost:8001/docs  (answers 503 once data is >120s old - that's the freshness gate)")
+    info(f"Grafana:        {GRAFANA_URL}  (admin/admin)")
     info("Prometheus:     http://localhost:9090/alerts")
+    if with_airflow:
+        info("Airflow:        http://localhost:8080  (trigger inventory_storage_tiering to test tiering)")
     info("Validator log:  .run/validator.log")
     info("Stop:            python scripts/run_pipeline.py --down")
-    info("Stop + wipe data: python scripts/run_pipeline.py --down --wipe")
 
 
 def teardown(wipe: bool) -> None:
     step("Stopping the validator")
     if VALIDATOR_PID_FILE.exists():
-        pid = VALIDATOR_PID_FILE.read_text().strip()
-        subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
-        VALIDATOR_PID_FILE.unlink()
-        info(f"Stopped validator (pid {pid}).")
+        stop_validator()
     else:
         info("Validator wasn't running (no pid file).")
 
     step("Stopping the Spark streaming job")
-    subprocess.run(["docker", "exec", "inventory-spark", "bash", "-c", "pkill -f SparkSubmit"], capture_output=True)
+    run(["docker", "exec", "inventory-spark", "bash", "-c", "pkill -f SparkSubmit"])
 
     step("Stopping containers (docker compose down)")
-    subprocess.run(["docker", "compose", "down"] + (["-v"] if wipe else []), cwd=ROOT)
+    subprocess.run(compose_cmd(True) + ["down"] + (["-v"] if wipe else []), cwd=ROOT)
     if wipe:
-        info("Done. Data volumes were wiped (Postgres, DuckDB, MinIO, Redpanda, Grafana, Airflow) -- next run starts clean.")
+        info("Done. Data volumes were wiped (Postgres, MinIO, Redpanda, Grafana, Airflow) -- next run starts clean.")
     else:
         info("Done. Data volumes were kept; use --wipe to also clear them.")
 
@@ -549,10 +754,13 @@ def main() -> None:
     _setup_terminal()
     _banner()
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--down", action="store_true", help="Tear down everything started by this script.")
     parser.add_argument("--wipe", action="store_true", help="With --down, also wipe all data volumes (destructive).")
-    parser.add_argument("--no-browser", action="store_true", help="Don't auto-open Grafana/API docs.")
+    parser.add_argument("--dataset", choices=["real", "synthetic"], default="real", help="Which demo data to load.")
+    parser.add_argument("--keep-data", action="store_true", help="Don't reset demo state before loading.")
+    parser.add_argument("--with-airflow", action="store_true", help="Also start Airflow (storage tiering DAG).")
+    parser.add_argument("--no-browser", action="store_true", help="Don't open the report in a browser.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip running the pytest suite.")
     parser.add_argument("--skip-dbt", action="store_true", help="Skip running dbt models/tests.")
     args = parser.parse_args()
@@ -566,19 +774,26 @@ def main() -> None:
 
     ensure_docker_running()
     ensure_env_file()
-    compose_up()
+    preflight(args.with_airflow)
+    compose_up(args.with_airflow)
     wait_for_healthy_containers()
+    apply_schema()
+    if not args.keep_data:
+        reset_demo_state()
     ensure_topics()
     start_validator()
+    load_dataset(args.dataset)
+    if args.dataset == "real":
+        wait_for_validator_drain()
     start_spark_job()
-    load_sample_data()
-    wait_for_fresh_pipeline()
-    show_anomalies()
-    show_reorder_recommendations()
+    if args.dataset == "real":
+        wait_for_run_to_finish()
+        generate_report(args.no_browser)
+    else:
+        wait_for_fresh_pipeline()
     if not args.skip_dbt:
         run_dbt()
-    open_dashboards(args.no_browser)
-    print_summary()
+    print_summary(args.with_airflow)
 
 
 if __name__ == "__main__":

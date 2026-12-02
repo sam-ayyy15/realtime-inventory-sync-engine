@@ -37,9 +37,15 @@ METRICS_PORT = int(os.environ.get("VALIDATOR_METRICS_PORT", 8000))
 
 
 def ensure_schema_registered(registry: SchemaRegistry) -> dict:
+    """Registers the on-disk schema as the subject's latest version if it
+    changed. register_schema() enforces backward compatibility, so a
+    breaking edit to the .avsc file stops the validator at startup instead
+    of silently letting old and new producers disagree mid-stream.
+    """
     schema = json.loads(SCHEMA_PATH.read_text())
-    if registry.get_latest_schema(SCHEMA_SUBJECT) is None:
-        registry.register_schema(SCHEMA_SUBJECT, schema)
+    if registry.get_latest_schema(SCHEMA_SUBJECT) != schema:
+        schema_id = registry.register_schema(SCHEMA_SUBJECT, schema)
+        print(f"registered schema version id={schema_id} for {SCHEMA_SUBJECT}", flush=True)
     return schema
 
 
@@ -90,7 +96,7 @@ def run() -> None:
         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
     )
 
-    print(f"validator listening on {RAW_TOPIC}, schema subject {SCHEMA_SUBJECT}")
+    print(f"validator listening on {RAW_TOPIC}, schema subject {SCHEMA_SUBJECT}", flush=True)
     batch: list[dict] = []
     keys: list[str] = []
 

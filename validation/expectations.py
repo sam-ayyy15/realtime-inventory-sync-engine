@@ -14,6 +14,7 @@ import great_expectations as gx
 import great_expectations.expectations as gxe
 import pandas as pd
 import yaml
+from great_expectations.data_context.types.base import ProgressBarsConfig
 
 RULES_PATH = Path(__file__).parent / "validation_rules.yml"
 
@@ -22,6 +23,11 @@ class InventoryEventValidator:
     def __init__(self, rules: dict | None = None):
         self.rules = rules or yaml.safe_load(RULES_PATH.read_text())
         self._context = gx.get_context(mode="ephemeral")
+        # GX draws a tqdm "Calculating Metrics" progress bar on every
+        # validation run. For a long-running service validating a batch
+        # every few seconds that buried every real log line (startup,
+        # completeness warnings) under thousands of progress-bar redraws.
+        self._context.variables.progress_bars = ProgressBarsConfig(globally=False, metric_calculations=False)
         self._suite = self._build_suite()
         data_source = self._context.data_sources.add_pandas("inventory_events_source")
         asset = data_source.add_dataframe_asset("inventory_events")

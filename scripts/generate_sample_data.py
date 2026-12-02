@@ -66,6 +66,7 @@ def main() -> None:
     # --- Orders, each optionally followed by its matching fulfillment delta ---
     unfulfilled_count = 0
     for i in range(NUM_ORDERS):
+        order_id = str(uuid.uuid4())
         warehouse_id = rng.choice(WAREHOUSE_IDS)
         product_id = rng.choice(PRODUCT_IDS)
         quantity = rng.randint(1, 10)
@@ -73,7 +74,7 @@ def main() -> None:
 
         order_events.append(
             {
-                "order_id": str(uuid.uuid4()),
+                "order_id": order_id,
                 "idempotency_key": f"order:{warehouse_id}:SAMPLE:{i:06d}",
                 "warehouse_id": warehouse_id,
                 "product_id": product_id,
@@ -97,6 +98,7 @@ def main() -> None:
                     "event_type": "sale",
                     "event_timestamp": iso(fulfillment_time),
                     "source_system": "sample-data-generator",
+                    "order_id": order_id,
                 }
             )
         else:

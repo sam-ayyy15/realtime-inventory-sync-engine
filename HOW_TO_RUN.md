@@ -1,189 +1,144 @@
 # How to Run This Project
 
-A complete, from-scratch setup guide — including a ready-made synthetic dataset so you can see the whole pipeline work without writing a single producer yourself.
-
-For *why* things are built this way, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For a tour of real bugs found while building and stress-testing this, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+For *why* things are built this way, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For real bugs found while building and stress-testing it, see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## 1. Prerequisites
 
-- **Docker Desktop**, running, with at least **6GB of RAM** allocated to it (every container has a memory cap chosen to fit an 8GB dev laptop — see `docker-compose.yml`'s `deploy.resources.limits`).
+- **Docker Desktop**, running.
 - **Python 3.10+** (developed and tested on 3.12).
-- **Git**.
-- These ports free on your host: `5432` (Postgres), `6379` (Redis), `8000` (validator metrics), `8001` (API), `8080` (Airflow), `9000`/`9001` (MinIO), `9090` (Prometheus), `3000` (Grafana), `9187` (postgres-exporter), `19092` (Redpanda).
+- **Memory.** The default stack (everything except Airflow) needs about 3.3 GB inside Docker; Airflow adds about 1 GB. On an 8 GB Windows laptop, WSL gives Docker only about 3.5 GB by default. If containers get killed or everything slows to a crawl, give WSL more memory: create `%UserProfile%\.wslconfig` with
 
-On Windows specifically: run `spark-submit` (step 5) via `docker exec` into the `spark` container, never directly on the host — PySpark needs `winutils.exe`/`hadoop.dll` for local checkpointing that it doesn't ship on Windows. The Linux container sidesteps this entirely (see `docs/TROUBLESHOOTING.md`).
+  ```ini
+  [wsl2]
+  memory=5GB
+  ```
 
-## 2. Clone and configure
+  then run `wsl --shutdown` and restart Docker Desktop.
+- **Free host ports:** `5432`, `6379`, `8000`, `8001`, `9000`, `9001`, `9090`, `3000`, `9187`, `19092`, plus `8080` if you use Airflow. The runner checks these first and names the container that's in the way. A common culprit is another project's Airflow on 8080 with `restart: always`, which comes back every time Docker Desktop starts.
 
-```bash
-git clone <this-repo-url>
-cd <repo-directory>
-cp .env.example .env
-```
-
-The defaults in `.env.example` already match `docker-compose.yml`'s defaults, so you don't need to edit anything to run locally.
-
-## 3. Install host-side Python dependencies
-
-The validator and the test suite run as host processes (not containerized), so you need a local environment:
+## 2. One command: the full demo
 
 ```bash
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+python scripts/run_pipeline.py
 ```
 
-## 4. Start the containerized services
+On Windows, `start.bat` does all of the above.
+
+What it does, in order:
+
+1. Runs the test suite.
+2. Runs pre-flight checks for ports and Docker memory.
+3. Starts the containers (`docker compose up`).
+4. Applies the Postgres schema.
+5. Resets the demo state, so every run produces the same numbers.
+6. Creates the Kafka topics.
+7. Starts the validator.
+8. Replays a real retail trading day into Kafka.
+9. Waits for the validator to finish.
+10. Starts the Spark streaming job.
+11. Waits until this run's data is fully processed.
+12. Checks the results against expectations and opens `reports/pipeline_report.html`.
+
+A run takes about 3–5 minutes (the first run takes longer while Docker images and Spark's connector jars download).
+
+The terminal prints each correctness check as `[PASS]` or `[FAIL]`. The HTML report is the thing to show people. It's a single self-contained file that works offline, and it covers:
+
+- expected vs. actual for every check
+- what the pipeline caught, with product names
+- live API responses
+- what's real and what's modelled
+
+Useful flags:
+
+| Flag | Effect |
+|---|---|
+| `--with-airflow` | Also start Airflow (hot → warm → cold tiering DAG, UI on :8080). Needs ~1 GB more RAM. |
+| `--keep-data` | Don't reset demo state first. |
+| `--dataset synthetic` | Use the old generated dataset instead of real data. |
+| `--no-browser` | Don't open the report. |
+| `--skip-tests` / `--skip-dbt` | Skip those steps. |
+| `--down` / `--down --wipe` | Stop everything / also delete all Docker volumes. |
+
+> **Windows PowerShell 5.1 tip:** if you pipe the output (`| Tee-Object`), box-drawing characters show up as `ΓöÇ`. That's PowerShell decoding UTF-8 with an old codepage, not a bug in the run. Run without the pipe, or first run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()`.
+
+## 3. The data
+
+The demo replays **9 December 2011** from **Online Retail II** (UCI Machine Learning Repository, dataset 502, CC BY 4.0). That dataset contains every real transaction of a UK online retailer. The day has:
+
+- 1,618 order lines across 44 invoices
+- 1,081 products
+- real cancellations
+- real data-quality problems, including an 80,995-unit order entered by mistake and cancelled 12 minutes later
+
+The prepared slice is committed in `sample_data/real/`, so the demo works offline. To rebuild it, or to pick another day:
 
 ```bash
-docker compose up -d
+python scripts/prepare_real_data.py                        # downloads the ~45MB source once into data/raw/
+python scripts/prepare_real_data.py --replay-date 2011-12-08
 ```
 
-This brings up 10 containers: Redpanda, Postgres, Redis, Spark (idle, waiting for you to submit a job — see step 5), MinIO, Airflow, the API, postgres-exporter, Prometheus, and Grafana.
+No public dataset publishes per-warehouse stock levels, so some fields are modelled. Each one is labelled in the code and in the report:
 
-Wait for everything to report healthy:
+- **Warehouse:** routed by customer country (UK / EU / Nordic).
+- **Opening stock:** the day's demand plus 0.5–60 days of cover, based on each product's real 28-day history.
+- **Fulfilment delay:** 10–90 s after the order.
 
-```bash
-docker compose ps
-```
+A small set of **injected faults** gives every safety net something to catch. Their expected outcomes are written to `sample_data/real/manifest.json` before any run:
 
-Postgres, Redis, Redpanda, and MinIO have healthchecks and typically settle within 10-20 seconds. Airflow's first boot can take a minute or two while it initializes its metadata DB.
+- 10 dropped fulfilments
+- 20 duplicate redeliveries
+- 10 malformed or invalid events
 
-## 5. Start the two host-side pipeline processes
+## 4. Running pieces by hand
 
-These two processes do the actual stream processing and aren't containerized (running them as host processes was a deliberate Windows-compatibility choice — see `docs/ARCHITECTURE.md`).
-
-**Validator** (schema check → Great Expectations rules → Redis idempotency check; metrics on `:8000`):
-
-```bash
-python -m validation.validator_service
-```
-
-Leave this running in its own terminal (or background it). It should print `validator listening on warehouse.inventory.delta, ...` and stay running.
-
-**Spark Structured Streaming job** (the 3-query pipeline: raw upsert, windowed aggregation, fulfillment join), run *inside* the `spark` container:
+If you want to see each layer separately (all from the repo root, venv active):
 
 ```bash
+docker compose up -d                                  # add --profile tiering for Airflow
+python -m validation.validator_service                # terminal 1: Avro -> Great Expectations -> Redis dedup
+python scripts/load_real_data.py                      # replay the real day into Kafka
 docker exec -d inventory-spark bash -c "cd /opt/inventory-pipeline && /opt/spark/bin/spark-submit \
-  --master local[2] \
-  --conf spark.driver.memory=1g \
-  --conf spark.sql.shuffle.partitions=4 \
+  --master local[2] --conf spark.driver.memory=1g --conf spark.sql.shuffle.partitions=4 \
   --conf spark.sql.streaming.kafka.useDeprecatedOffsetFetching=true \
   --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.7,org.postgresql:postgresql:42.7.3 \
-  spark/inventory_pipeline.py"
+  spark/inventory_pipeline.py > /tmp/spark-submit.log 2>&1"
+python scripts/generate_report.py                     # within 2 minutes, while data is fresh
 ```
 
-The `useDeprecatedOffsetFetching=true` flag isn't optional — without it, Spark's Kafka AdminClient can hang indefinitely on startup against Redpanda (a real issue hit and fixed during this project's QA pass; see `docs/TROUBLESHOOTING.md`).
+Two details:
 
-First startup downloads the Kafka/Postgres connector jars (cached afterward in the `spark-ivy-cache` volume) and can take 30-60 seconds. You can tail its progress with:
+- **`useDeprecatedOffsetFetching=true` is required.** Without it, Spark's Kafka AdminClient can hang on startup against Redpanda.
+- **Spark starts after the replay has been validated.** That's deliberate for a bounded replay (see `docs/TROUBLESHOOTING.md`, "A replay can make Spark drop every fulfilment as late"). With live producers the order doesn't matter.
 
-```bash
-docker exec inventory-spark bash -c "ps aux | grep SparkSubmit"
-```
-
-## 6. Load the synthetic dataset
-
-This repo ships two different ways to get data flowing, for two different purposes:
-
-- **`sample_data/`** — a **fixed, reproducible** dataset (566 warehouse events + 150 orders), already generated and committed. Load it once for a quick, deterministic demo with known, verifiable outcomes.
-- **`producers/`** — generate an **unbounded random live stream forever**, for sustained-load or long-running testing.
-
-For your first run, use the sample dataset:
-
-```bash
-python scripts/load_sample_data.py
-```
-
-This publishes the dataset to Redpanda with all timestamps shifted so the most recent event lands at "now" (preserving relative spacing exactly) — safe to re-run any time; every event gets fresh IDs on each run so re-loading never double-counts.
-
-**What's deliberately built into this dataset** (see `scripts/generate_sample_data.py`):
-- 150 orders, of which ~85% get a matching fulfillment event within the join's grace window, and the rest are deliberately left unfulfilled.
-- A deliberate volume spike: 40 "sale" events for `WH-002` / `SKU-00099` in a single window, well over the anomaly-detection thresholds.
-- 400 background warehouse events (restock/sale/adjustment/return) spread across 5 warehouses and 200 products.
-
-If you'd rather generate a fresh variant of this dataset (e.g. after editing `scripts/generate_sample_data.py`):
-
-```bash
-python scripts/generate_sample_data.py   # rewrites sample_data/*.jsonl, fixed random seed
-python scripts/load_sample_data.py
-```
-
-For continuous live traffic instead (e.g. to watch Grafana dashboards move in real time, or stress-test):
+For continuous random traffic instead (to watch Grafana move):
 
 ```bash
 python producers/warehouse_producer.py
-python producers/order_producer.py   # in a separate terminal
+python producers/order_producer.py   # separate terminal
 ```
 
-Both run forever until you `Ctrl+C` them.
+## 5. Look around
 
-## 7. Verify it's working
+- **Report:** `reports/pipeline_report.html`
+- **API docs:** http://localhost:8001/docs. Try `/reorder-recommendations`, `/inventory/21137`, `/stockout-prediction/WH-UK/21137`. Two minutes after the last event, every endpoint returns **503**. That's the freshness gate working: the API refuses to serve stale stock.
+- **Grafana:** http://localhost:3000 (`admin`/`admin`) for throughput, DLQ rate, freshness and anomalies.
+- **Prometheus alerts:** http://localhost:9090/alerts
+- **Hot tier directly:** `docker exec -it inventory-postgres psql -U postgres -d inventory`
+- **Airflow** (with `--with-airflow`): http://localhost:8080, then trigger `inventory_storage_tiering`.
 
-Give it 15-30 seconds after loading data, then check:
-
-**Pipeline freshness and anomaly count:**
-```bash
-curl http://localhost:8001/quality/status
-```
-Expect `{"pipeline_freshness_seconds": <small number>, "is_fresh": true, "anomalies_last_10min": <some number>}`.
-
-**Anomalies detected from the sample dataset:**
-```bash
-docker exec inventory-postgres psql -U postgres -d inventory -c \
-  "SELECT anomaly_type, warehouse_id, product_id, details FROM inventory_anomalies ORDER BY detected_at DESC LIMIT 10;"
-```
-You should see `unfulfilled_order` rows and, for `WH-002`/`SKU-00099`, a `volume_spike` row reporting `net_delta` around `-320` and `event_count: 40`.
-
-**The serving API:**
-```bash
-curl http://localhost:8001/inventory/WH-001/SKU-00001
-curl http://localhost:8001/stockout-prediction/WH-001/SKU-00001
-curl http://localhost:8001/reorder-recommendations?limit=10
-```
-
-**Grafana dashboard** — open [http://localhost:3000](http://localhost:3000) (`admin` / `admin`, or `$GRAFANA_ADMIN_PASSWORD` if you set one): the pre-provisioned "inventory-pipeline" dashboard shows throughput, DLQ rate, freshness, and anomaly rate.
-
-**Airflow** — open [http://localhost:8080](http://localhost:8080) to see the `inventory_storage_tiering` DAG (runs daily; trigger it manually from the UI to test hot→warm→cold tiering immediately).
-
-**Prometheus alerts** — [http://localhost:9090/alerts](http://localhost:9090/alerts) shows the rules in `monitoring/alert_rules.yml` (e.g. `PipelineFreshnessStale`, `HighDeadLetterRate`).
-
-## 8. Run the test suite
+## 6. Tests and lint
 
 ```bash
-pytest tests/ -v
-```
-
-All 55 tests are infra-independent (pure functions, `fakeredis`, or API tests that never touch a live database) and should pass regardless of whether the containers above are running:
-
-```
-======================= 55 passed in ~13s ========================
-```
-
-Lint with:
-```bash
+pytest tests/ -v      # infra-independent: pure functions, fakeredis, FastAPI TestClient
 ruff check .
 ```
 
-## 9. Tear down
+## 7. Tear down
 
 ```bash
-docker compose down
+python scripts/run_pipeline.py --down          # stops validator, Spark job, containers
+python scripts/run_pipeline.py --down --wipe   # also deletes all Docker volumes (destructive)
 ```
-
-Stop the validator (`Ctrl+C`) and the Spark job:
-```bash
-docker exec inventory-spark bash -c "pkill -f SparkSubmit"
-```
-
-To also wipe all persisted data (Postgres, DuckDB, MinIO, Redpanda, Grafana, Airflow volumes) — **destructive, cannot be undone**:
-```bash
-docker compose down -v
-```
-
-## Troubleshooting
-
-If something doesn't come up cleanly the first time, check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) first — it documents every real issue hit building and adversarially testing this pipeline (Windows/Spark quirks, Git Bash path mangling, Docker Desktop not auto-starting, Kafka/Redpanda listener configuration, and the full 10-scenario failure-injection QA pass) with root causes and fixes, not just symptoms.
