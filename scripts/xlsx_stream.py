@@ -92,8 +92,3 @@ def iter_rows(xlsx_file, sheet_name: str | None = None) -> Iterator[list]:
                             row.append(None)
                     elem.clear()
                     yield row
-
-
-def sheet_names(xlsx_file) -> list[str]:
-    with zipfile.ZipFile(xlsx_file) as zf:
-        return list(_sheet_paths(zf))
